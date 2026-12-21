@@ -6,3 +6,4 @@
 /ghidra/
 *.gpr
 *.rep/
+/re/

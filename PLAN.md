@@ -7,9 +7,9 @@
 | Fidelity | As close to the original as the decompiled code allows: logic, constants, timing, AI. Rewritten as clean C, not pasted decompiler output. |
 | Multiplayer | Original DirectPlay networking dropped. Replaced by an authoritative **server–client** architecture: headless `capman-server` plus the game as a client. Single-player runs an **embedded server** on a thread, connected over loopback, so there is one code path. Max 4 players per match, up to 2 local players per client. Transport: ENet (UDP). Inputs go up; snapshots and events come down; local-player prediction and interpolation of remote entities. Connect by `host:port`, optional LAN discovery, joining a running match allowed. |
 | Level editor | Capedit is not ported. |
-| Levels | New readable text format (ASCII tile grid plus header). **Fixed maximum size for 16:9** (provisionally 38×20 tiles of 24 px). Smaller levels are drawn centred; no scrolling camera. All original levels are converted, and a couple of new wide test levels are added. |
-| Layout | 960×540 design canvas (16:9). HUD is a top strip with 4 compact player boxes. Numbers get confirmed once the original tile size and grid are decoded. |
-| Rendering | Native window resolution. Game draws in design coordinates; a final present step scales. Planned filters: **sharp-bilinear** (default candidate), integer nearest, bilinear, one pixel-art upscaler (Scale2x / MMPX / xBRZ, applied to sprites at load time). Optional CRT/shader filters later. The default is picked after a side-by-side comparison of real scenes. |
+| Levels | New readable text format (UTF-8 tile grid plus header, see `docs/formats.md`). **Fixed maximum size for 16:9: 53×28 tiles of 24 px.** Smaller levels are drawn centred; no scrolling camera. All original levels (21×24) are converted, and a couple of new wide test levels are added. |
+| Layout | **1280×720 design canvas** (16:9). HUD is a 48 px top strip with 4 compact player boxes; the playfield below is 1272×672 max. Note: the original showed a 640×480 window onto a 504×576 level and **scrolled** to follow the player. The port shows the whole level instead, so tiles look smaller relative to the screen than in the original. The canvas size is one constant if this needs tuning. |
+| Rendering | Native window resolution. Game draws in design coordinates; a final present step scales. Planned filters: **sharp-bilinear** (default candidate), integer nearest, bilinear, one pixel-art upscaler (Scale2x / MMPX / xBRZ, applied to sprites at load time). Optional CRT/shader filters later. At 1080p the scale is 1.5×, at 1440p 2×, at 4K 3×. The default is picked after a side-by-side comparison of real scenes. |
 | Audio | SDL3_mixer: S3M music through libxmp, plus WAV sound effects. |
 | Assets | Treated as abandonware and committed to the repo, **converted once to open formats** (PNG, WAV, S3M, text levels) in `assets/`. The original `capman/` folder is gitignored and only used as the conversion source and reference. |
 | Settings | Own format (simple `key = value` text file in the user's config dir). |
@@ -28,11 +28,11 @@ The original is a binary-only Win32 game (Capman v1.01, 1999, Jani Immonen):
 
 ## Phases
 
-### 0. Setup
-Ghidra project with `Capman.exe` analysed, labelled CRT, DirectX and MIDAS call sites. Reference runs under wine. Repo skeleton.
+### 0. Setup ✅
+Ghidra headless project in `ghidra/` (gitignored, so it doesn't disturb the GUI). Full decompilation exported to `re/capman_decomp.c` (gitignored, regenerate with `ExportDecompiled.java`). Reference runs under wine still to do.
 
-### 1. Data formats and conversion
-Decode palette, sounds, levels, graphs and settings, and document them in `docs/formats.md`. Write converters in `tools/` that produce `assets/` (PNG sprite sheets plus metadata, WAV, S3M, `.txt` levels).
+### 1. Data formats and conversion ✅
+Formats in `docs/formats.md`. `tools/convert_assets.py capman assets` produces `assets/` (PNG, WAV, S3M, text levels). `settings.dat` is not needed, since the port has its own settings format.
 
 ### 2. Program structure
 Main loop, tick rate, state machine, RNG, classes and data structures, gameplay constants. Notes go in `docs/re-notes.md`.
