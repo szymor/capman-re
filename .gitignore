@@ -1,0 +1,8 @@
+# Original game (conversion source / reference only)
+/capman/
+# Build outputs
+/build*/
+# Ghidra project
+/ghidra/
+*.gpr
+*.rep/
