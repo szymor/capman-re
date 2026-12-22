@@ -1,7 +1,9 @@
 # Capman level, converted from level28.lev
 name = Finnish Modern Art - Kiasma
 size = 21 24
-bugs = 2 2 2
+bugs_yellow = 2
+bugs_red = 2
+bugs_blue = 2
 player_starts = 3,1  15,12  11,17  3,12
 bug_nest = 20,22
 bonus_spawns = 2,19  12,3  13,11  18,18

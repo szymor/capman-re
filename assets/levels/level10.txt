@@ -1,7 +1,9 @@
 # Capman level, converted from level10.lev
 name = Capsule
 size = 21 24
-bugs = 2 1 1
+bugs_yellow = 1
+bugs_red = 2
+bugs_blue = 1
 player_starts = 3,1  5,1  13,1  16,1
 bug_nest = 9,1
 bonus_spawns = 3,5  7,5  11,5  14,5

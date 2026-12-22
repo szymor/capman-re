@@ -1,7 +1,9 @@
 # Capman level, converted from level18.lev
 name = Cap Horn
 size = 21 24
-bugs = 1 2 2
+bugs_yellow = 2
+bugs_red = 1
+bugs_blue = 2
 player_starts = 2,2  7,2  7,7  2,7
 bug_nest = 5,5
 bonus_spawns = 5,10  5,11  9,5  10,5

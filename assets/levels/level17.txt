@@ -1,7 +1,9 @@
 # Capman level, converted from level17.lev
 name = Mazed'ed
 size = 21 24
-bugs = 1 2 2
+bugs_yellow = 2
+bugs_red = 1
+bugs_blue = 2
 player_starts = 5,22  15,22  12,22  7,22
 bug_nest = 11,9
 bonus_spawns = 8,3  17,1  1,18  15,11

@@ -1,7 +1,9 @@
 # Capman level, converted from level6.lev
 name = Splat hard
 size = 21 24
-bugs = 1 2 1
+bugs_yellow = 2
+bugs_red = 1
+bugs_blue = 1
 player_starts = 5,18  15,18  15,5  5,5
 bug_nest = 9,13
 bonus_spawns = 8,10  12,10  12,13  8,13

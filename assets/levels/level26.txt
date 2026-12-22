@@ -1,7 +1,9 @@
 # Capman level, converted from level26.lev
 name = Mine Field
 size = 21 24
-bugs = 3 3 4
+bugs_yellow = 3
+bugs_red = 3
+bugs_blue = 4
 player_starts = 5,5  16,5  16,18  5,18
 bug_nest = 10,11
 bonus_spawns = 5,11  10,5  16,11  10,18

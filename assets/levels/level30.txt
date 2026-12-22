@@ -1,7 +1,9 @@
 # Capman level, converted from level30.lev
 name = Pong
 size = 21 24
-bugs = 4 3 3
+bugs_yellow = 3
+bugs_red = 4
+bugs_blue = 3
 player_starts = 3,17  11,2  14,19  15,10
 bug_nest = 8,7
 bonus_spawns = 8,10  11,15  2,20  1,11

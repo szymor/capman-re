@@ -1,7 +1,9 @@
 # Capman level, converted from level13.lev
 name = Muay Thai
 size = 21 24
-bugs = 1 2 2
+bugs_yellow = 2
+bugs_red = 1
+bugs_blue = 2
 player_starts = 16,5  1,14  19,13  2,7
 bug_nest = 9,17
 bonus_spawns = 7,2  11,15  2,11  13,7

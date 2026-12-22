@@ -1,7 +1,9 @@
 # Capman level, converted from level12.lev
 name = Capylon 5
 size = 21 24
-bugs = 2 2 2
+bugs_yellow = 2
+bugs_red = 2
+bugs_blue = 2
 player_starts = 5,10  6,13  5,13  6,10
 bug_nest = 10,19
 bonus_spawns = 16,10  17,10  17,13  16,13

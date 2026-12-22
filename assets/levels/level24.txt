@@ -1,7 +1,9 @@
 # Capman level, converted from level24.lev
 name = Cap'mill
 size = 21 24
-bugs = 2 2 2
+bugs_yellow = 2
+bugs_red = 2
+bugs_blue = 2
 player_starts = 7,16  13,7  7,7  13,16
 bug_nest = 10,22
 bonus_spawns = 9,9  11,14  19,1  1,22

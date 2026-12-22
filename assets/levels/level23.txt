@@ -1,7 +1,9 @@
 # Capman level, converted from level23.lev
 name = Capsurd Maze
 size = 21 24
-bugs = 1 2 1
+bugs_yellow = 2
+bugs_red = 1
+bugs_blue = 1
 player_starts = 1,1  18,4  13,16  6,16
 bug_nest = 11,9
 bonus_spawns = 10,4  10,22  16,19  4,19

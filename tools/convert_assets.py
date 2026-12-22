@@ -160,7 +160,7 @@ def convert_level(path, dst):
     ints = struct.unpack_from('<18i', raw, LEV_W * LEV_H)
     points = [(ints[i], ints[i + 1]) for i in range(0, 18, 2)]
     starts, nest, bonus = points[0:4], points[4], points[5:9]
-    bugs = list(raw[576:579])
+    red, yellow, blue = raw[576:579]   # file order (level +6, +4, +5 in the game)
     name = raw[579:].split(b'\0')[0].decode('latin-1')
 
     grid = []
@@ -183,7 +183,7 @@ def convert_level(path, dst):
         f.write('# Capman level, converted from %s\n' % os.path.basename(path))
         f.write('name = %s\n' % name)
         f.write('size = %d %d\n' % (LEV_W, LEV_H))
-        f.write('bugs = %d %d %d\n' % tuple(bugs))
+        f.write('bugs_yellow = %d\nbugs_red = %d\nbugs_blue = %d\n' % (yellow, red, blue))
         f.write('player_starts = %s\n' % fmt_points(starts))
         f.write('bug_nest = %d,%d\n' % nest)
         f.write('bonus_spawns = %s\n' % fmt_points(bonus))

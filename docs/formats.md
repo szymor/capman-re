@@ -57,7 +57,7 @@ Read in one block into the level object at `this+0x0C` (`FUN_0040be50`).
 | 504 | `i32 x, y` × 4 | player start cells, players 1–4 |
 | 536 | `i32 x, y` | bug nest cell (where bugs are born) |
 | 544 | `i32 x, y` × 4 | bonus spawn cells; every 2000 ms a random one gets a random bonus of 9 types (`FUN_0040c240`) |
-| 576 | `u8` × 3 | bug counts by type (copied to level `+6`, `+4`, `+5`; the sum goes to `+8`); mapping to colours still to be confirmed |
+| 576 | `u8` × 3 | bug counts: **red, yellow, blue** (copied to level `+6`, `+4`, `+5`; the sum goes to `+8`; `CreateBugs` 0x409cd0) |
 | 579 | `char name[33]` | level name, NUL-terminated |
 
 A point of `(0, 0)` means "unused" (the code checks `x != 0 && y != 0`).
@@ -88,7 +88,9 @@ Wall pieces are the 15 neighbour combinations: 1 `┌`, 2 `─`, 3 `┐`, 4 `│
 # comment
 name = Capman
 size = 21 24                          # columns rows
-bugs = 1 1 1                          # bug counts, same order as the original
+bugs_yellow = 1                       # bug counts per colour
+bugs_red = 1
+bugs_blue = 1
 player_starts = 1,22  19,1  1,1  19,22
 bug_nest = 10,10
 bonus_spawns = 1,10  19,10  5,11  15,11

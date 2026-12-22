@@ -1,7 +1,9 @@
 # Capman level, converted from level4.lev
 name = Captain Solo
 size = 21 24
-bugs = 1 2 1
+bugs_yellow = 2
+bugs_red = 1
+bugs_blue = 1
 player_starts = 1,22  19,1  1,1  19,22
 bug_nest = 10,12
 bonus_spawns = 10,6  10,17  0,0  0,0

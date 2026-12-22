@@ -1,7 +1,9 @@
 # Capman level, converted from level25.lev
 name = Captured Again
 size = 21 24
-bugs = 3 3 3
+bugs_yellow = 3
+bugs_red = 3
+bugs_blue = 3
 player_starts = 1,1  19,22  19,1  1,22
 bug_nest = 10,12
 bonus_spawns = 10,20  17,11  10,1  5,11

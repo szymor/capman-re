@@ -73,3 +73,141 @@ Direction tables, 16.16 fixed point: `DIR_X` at 0x422268 = round(65536·sin(i·1
 ## Font (vtable 0x422378)
 
 `Font_Draw(font, surface, x, y, text, ?, ?)` (0x406ed0). Glyphs are 12×14, ASCII 32..127.
+
+## Screen layout (800×600)
+
+- Playfield: the level is pre-rendered into `g_sfcLevel` (504×576) and blitted at **(280, 10)**. It never scrolls.
+- Sprite wrap/clip bounds `g_playLeft/Top/Right/Bottom` = **(285, 15)–(779, 581)**, 5 px inside the playfield (`InitGraphics` 0x40a680).
+- HUD: each player has a **230×120** status box (`CreateFrameBox(0xe6, 0x78, …)`, at +0x424) in the 280 px left column, with a 24×24 portrait at (192, 13), the name at (15, 17), and `HEALTH` / `SCORE`|`KILLS`|`CAPSULES` / `LIVES`|`DEATHS` at y = 60, 75, 90.
+- Bottom text line at (10, 585); `GAME HOST` at (10, 570); FPS at (720, 585).
+
+## Game modes (`g_gameMode` 0x4297f0)
+
+| value | mode | notes |
+|---|---|---|
+| 0 | 1 player game | lives = 3, score |
+| 1 | 2 player hotseat | lives = 3, score; player 2 uses the second key set |
+| 2 | Deathmatch (network) | capsules removed at level start; kills / deaths; no level completion |
+| 3 | Eatmatch (network) | capsules / deaths |
+
+The level is complete when `level.capsules (+0x274)` reaches 0 (not in Deathmatch). Networked games pick a random level `RandRange(1, 32)` (`StartGameObjects` 0x409f70).
+
+## Level object (`Level_ctor` 0x40bd00, size 0x520)
+
+| off | field |
+|---|---|
+| +0x04 | yellow bug count (file byte 577) |
+| +0x05 | blue bug count (file byte 578) |
+| +0x06 | red bug count (file byte 576) |
+| +0x07 | wall colour 0 yellow, 1 red, 2 blue (`RandRange(0, 2)` per level start) |
+| +0x08 | total bugs |
+| +0x0c | the raw 612-byte .lev image (tiles at +0x0c, start points at +0x204, nest at +0x224, bonus spawns at +0x22c, counts at +0x24c, name at +0x24f) |
+| +0x270 | u8[4] bonus type present at each bonus spawn (0 = none) |
+| +0x274 | i16 capsules left |
+| +0x278 | bugs enabled |
+| +0x27c, +0x288 | (blood splat counter?) |
+| +0x280 | last bonus spawn attempt (ms) |
+| +0x284, +0x286 | playfield screen origin x = 280, y = 10 (u16) |
+| +0x290 | sprite*[8] fuse/bang sprites (`Level_AddBangSprite`) |
+| +0x2b0 | u8[504]? per-cell mine owner (0xff = level mine) |
+| +0x2b8 | surface |
+| +0x4b4 | bonus sprite rects ×4 (16 bytes each) |
+| +0x4f4 | int[4] bonus present at spawn slot |
+| +0x504 | u16[4] bonus age counters |
+| +0x51a.. | network message buffer for bonus spawns |
+
+`Level_Update` (0x40c200): every 2000 ms picks a random spawn slot `RandRange(0, 3)`; if it has a position and is empty, spawns bonus type `RandRange(0, 8)` (`Level_SpawnBonus` 0x40cfa0). Bonus lifetime is checked against `CONST / g_dt` frames.
+
+Cell/pixel: `Level_PixelToCell` subtracts the origin and divides by 24; `Level_IsWallAtPixel` is true for any tile other than 0x00, 0x10 and 0x14, and false outside the grid.
+
+## Bug (`Bug_ctor` 0x401bf0, size 0x434, vtable 0x42220c)
+
+Types: **0 yellow, 1 red, 2 blue** (sheets `g_sfcYellowBugs`, `g_sfcRedBugs`, `g_sfcBlueBugs`; sound callbacks born/damage/die at +0x40c/+0x404/+0x408).
+
+| off | field |
+|---|---|
+| +0x04 | index |
+| +0x3e4 | type |
+| +0x3e5 | last attacker (player index, 0xff none) |
+| +0x3e8 | base speed: **60 px/s**; armed boss **115 px/s** |
+| +0x3ec | turning animation in progress |
+| +0x3f0 | dying / being born |
+| +0x3f4 | health: **100**; boss **200** |
+| +0x3f8 | firing |
+| +0x3fc | wished direction (0xff none) |
+| +0x400 | Weapon* (only bosses) |
+| +0x410 | currently touching a bullet |
+| +0x414 | last random decision (ms) |
+| +0x418 | armed (boss) |
+| +0x41c | Level* |
+| +0x420 | AI enabled |
+
+**Boss rule:** a bug whose type equals the level's wall colour gets a weapon, 115 px/s and 200 health.
+
+Animations (24×24, 10 columns): 0–3 walk up/right/down/left (18 frames ping-pong 0..9..1, 15 fps, loop); 4–7 turn (frames 0,1,2,0 at 10 fps); 8 death (frames 0–7 then hold, 12 fps); 9 born (24 frames, 10 fps).
+
+`Bug_Update` (0x402360): `Sprite_Update`; when dying, finish the death anim then `Bug_Respawn`; when being born, finish then set speed and walk. Otherwise, if health ≤ 0 → `Bug_Die`; else `Bug_RandomDecisions`, `Bug_CheckTile`, `Bug_TryTurn`, `Bug_Move`, `Bug_CheckHits`, update its weapon, finish turning animations.
+
+`Bug_RandomDecisions`: with probability 1/(1+int(something)) and at most every 2000 ms picks a wished direction `RandRange(1, 4)` (up/right/down/left). Armed bugs start firing with chance 1/151 per frame and stop with chance 1/51.
+
+`Bug_Move` (0x402d20): looks one pixel ahead (at +1 / +24−1 / +25) for walls; on a hit it snaps to the cell and picks a new direction by testing the two perpendicular cells (12 px along, −4 / +28 across), choosing randomly when both are free.
+
+## Player (`Player_ctor` 0x413cf0, size 0x450, vtable 0x4223cc)
+
+| off | field |
+|---|---|
+| +0x04 | index 0..3 (sheet rows 0x60·index; colours green, yellow, red, blue) |
+| +0x3bc | surface |
+| +0x3e4 | i16 lives (3 in single/hotseat, 0 in network modes) |
+| +0x3e8 | score / kills / capsules |
+| +0x3ec | (0xff) |
+| +0x3f0 | has keys (local player) |
+| +0x400 | i16 health: **200** |
+| +0x402 | (1) |
+| +0x404 | Weapon* |
+| +0x420 | float speed: **100 px/s** |
+| +0x424 | status box surface |
+| +0x430 | Level* |
+| +0x434..+0x439 | DIK keys, from settings bytes 0x429c1e..0x429c23 (player 1) or 0x429c24..0x429c29 (player 2) |
+
+Animations: 0–3 walk (8 frames, 15 fps, loop), 4–7 (5 frames, 10 fps), 8 (7 frames, 10 fps), 9 (4 frames, 8 fps).
+
+## Weapon (`Weapon_ctor` 0x417990, size 0x4c)
+
+Owns **10 bullet sprites** (3×3 px from `weapons` at (0,120) and (3,120), speed **250 px/s**).
+
+| off | field |
+|---|---|
+| +0x04 | damage? (10) |
+| +0x0c | Sprite*[10] bullets |
+| +0x34 | type: 0 pistol, 1 shotgun, 2 chaingun |
+| +0x38 | fire sound |
+| +0x3c | last shot (ms) |
+| +0x40 | fire interval ms: **pistol 600, shotgun 700, chaingun 100** |
+| +0x44 | rubber bullets (bounce)? |
+| +0x48 | Level* |
+
+## Explosion (`Explosion_ctor` 0x407370, effects list)
+
+Types: **1 mine** (minebang sound, mine bang + smoke), **2 nuke** (bigbang sound, `bigbang` sheet + smoke), **3 dynamite** (dynybang sound). `+4` owner, `+0x10`/`+0x54` the bang sprite(s), `+0x14..+0x50` up to 16 smoke/debris sprites.
+
+## Sound
+
+Two banks: game samples (`Sound_LoadGameSamples` 0x416970) and menu samples (0x416e60). 24 MIDAS channels; samples play at 44100 Hz with volume `g_soundVolume` (0x429dec). One `Snd_*` function per sample (see symbols.tsv); `Snd_Bounce` picks bounce1..3 at random; bug damage functions pick damage1..3.
+
+Music: `titlesong` in menus, `gamesong` in game, `credits` in the credits.
+
+## Random numbers
+
+MSVC `rand()` (0x41a10a): `seed = seed * 214013 + 2531011; return (seed >> 16) & 0x7fff`. `RandRange(lo, hi)` = `rand() % (hi − lo + 1) + lo`.
+
+## Not ported
+
+DirectDraw surface management and restore, the alpha-blend LUT blitter (reimplemented with SDL blending), the DirectInput wrapper, MIDAS, and DirectPlay networking (`Net_*`, 0x411640–0x413250) are replaced by the new platform layer and the server–client protocol.
+
+## Open questions (to settle while porting each module)
+
+- Bonus types 0..8 and their effects (health, speed boots, rubber bullets, mine, dynamite, nuke, shotgun, chaingun, …).
+- Tiles 17 and 18 in the tile sheet, and the level `+0x2b0` table.
+- Exact player movement and turning rules (`Player_HandleMove` 0x414820, `Player_AlignToGrid?` 0x414e80).
+- Scoring values (help files: health 300, speed 200, rubber 200, mine 200, …; bug kill 1000?).

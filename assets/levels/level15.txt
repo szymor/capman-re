@@ -1,7 +1,9 @@
 # Capman level, converted from level15.lev
 name = CAP'HA'DUM
 size = 21 24
-bugs = 2 3 3
+bugs_yellow = 3
+bugs_red = 2
+bugs_blue = 3
 player_starts = 2,2  18,2  18,10  2,10
 bug_nest = 10,20
 bonus_spawns = 12,21  8,21  10,13  10,17

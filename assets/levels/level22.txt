@@ -1,7 +1,9 @@
 # Capman level, converted from level22.lev
 name = Time capture
 size = 21 24
-bugs = 3 3 3
+bugs_yellow = 3
+bugs_red = 3
+bugs_blue = 3
 player_starts = 3,22  19,17  2,10  15,2
 bug_nest = 11,11
 bonus_spawns = 10,17  9,4  13,9  9,9

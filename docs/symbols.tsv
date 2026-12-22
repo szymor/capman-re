@@ -11,7 +11,35 @@
 402360	f	Bug_Update
 402560	f	Bug_RandomDecisions	random turn wish every >=2 s; armed bugs start/stop firing
 4026d0	f	Bug_TryTurn	turn into wished direction (+0x3fc) if the cells are free
+4029a0	f	Bug_CheckTile	mine under bug -> explode; armed bug picks up bonuses
+402aa0	f	Bug_CheckHits	explosions, projectiles and player bullets vs bug
+402d20	f	Bug_Move	wall collision at cell edge; choose new direction
 403260	f	Bug_Draw
+403290	f	Bug_NetSendDir
+4032f0	f	Bug_Die	health <= 0: death anim, score to killer, blood
+403450	f	Bug_Respawn	death anim done: back to the nest
+4034f0	f	Bug_GotBonus
+4035e0	f	Bug_Damage	(amount)
+403630	f	Bug_ResetToNest?
+403670	f	Completro_ctor	game-completed screen (state 3)
+403730	f	Completro_dtor
+403820	f	Completro_LoadBackground
+403870	f	Completro_Frame
+403c00	f	Completro_CreateSprites
+404020	f	Completro_RestoreSurfaces
+4040c0	f	Credits_ctor
+4041c0	f	Credits_dtor
+404220	f	Credits_Frame
+404a70	f	Credits_CreateScrollerTexts
+405020	f	Blitter_ctor	alpha-blend helper (DAT_004298d4)
+4051b0	f	Blitter_BuildAlphaLUT
+405410	f	DD_CreateSurface
+4054e0	f	DD_FillSurface	(surface, colour)
+405530	f	DD_FillRect	(surface, l, t, r, b, colour)
+4055b0	f	Blitter_FadeIn?
+405830	f	Blitter_FadeOut
+405850	f	Blitter_FadeInTo
+405e80	f	Blitter_BlitAlpha	translucent blit
 406700	f	Sprite_ctor
 406730	f	Sprite_ctor2
 406760	f	Sprite_dtor
@@ -27,46 +55,221 @@
 406de0	f	Sprite_GetAnim
 406e10	f	Font_ctor
 406ed0	f	Font_Draw
+407100	f	Font_TextWidth?
+4071f0	f	ErrorScreen_ctor
+407370	f	Explosion_ctor	(x, y, type, owner): type selects bang + smoke + sound
+4074a0	f	Explosion_Update
+407610	f	Explosion_Draw
+407660	f	Explosion_AddMineSmoke
+4077c0	f	Explosion_AddDynaSmoke
+407900	f	Explosion_AddBigBangSmoke
+407a40	f	Explosion_AddBigBang
+407c40	f	Explosion_AddMineBang
+407e10	f	Explosion_AddDynaBang
+4080c0	f	FileList_Scan	list custom levels
+408210	f	Intro_ctor
+4082c0	f	Intro_dtor
+408370	f	Intro_Frame
+4085e0	f	FatalError	(message)
+4086b0	f	DD_RestoreSurfaces
+408a50	f	ShowMessage	text line at the bottom for 3 s
 409050	f	DD_Init	(width, height)
 409280	f	WinMain
+4094d0	f	InitWindow
+4095f0	f	DoInitGame	start a game from the main menu
 4097a0	f	State_MainMenu
 4097c0	f	State_PauseMenu
 409a00	f	Game_Frame
+409cd0	f	CreateBugs	red (level+6), blue (+5), yellow (+4)
+409e50	f	CreatePlayer	(index, isLocal?, keySet?)
+409f70	f	StartGameObjects	load level (random level if networked), create players and bugs
 40a240	f	Level_Complete
+40a2e0	f	ChangeLevel
+40a680	f	InitGraphics	load sprite sheets, font, play bounds (285,15)-(779,581)
+40aad0	f	DeleteGameObjects
+40ab80	f	ReleaseGraphics
+40acb0	f	FormatSummary
+40ae40	f	UpdateBestScores
+40afc0	f	GameOver
+40b060	f	Player_OutOfLives?
+40b110	f	Gfx_LoadThumbnail?
 40b3a0	f	RandRange	rand() % (hi-lo+1) + lo, inclusive
-40bf50	f	Level_Start	(level, path, load?, wallColour, withBugs)
+40b3c0	f	AddExplosion	(x, y, type, owner) into g_effects
+40b4a0	f	RecreateBugs?
+40b580	f	AddBlood	(x, y, type, dir)
+40b830	f	DrawFrameBox
+40bad0	f	CreateFrameBox
+40bd00	f	Level_ctor
+40bdf0	f	Level_dtor
 40be50	f	Level_LoadFile
+40bf50	f	Level_Start	(level, path, load?, wallColour, withBugs)
 40c200	f	Level_Update
 40c5c0	f	Level_Draw
+40c6e0	f	Level_TileAtPixel
+40c760	f	Level_SetTile	(px, py, tile)
 40c7e0	f	Level_IsWallAtPixel	1 if the cell under (px,py) is a wall (not 0x00/0x10/0x14)
+40c860	f	Level_SnapToCell	pixel -> top-left pixel of its cell
 40c8e0	f	Level_GetBugNest
 40c900	f	Level_GetPlayerStart
 40c930	f	Level_CellToPixel
 40c970	f	Level_PixelToCell
+40c9e0	f	Level_EatCapsule
+40cba0	f	ResetBonusTimers
+40cbd0	f	Level_HasBonus
 40cbf0	f	Level_GetBonusSpawn
+40cc40	f	Level_GetWallColour
+40cc60	f	Level_PlaceMine
+40ce00	f	Level_RemoveMine	mine triggered: explode
+40cfa0	f	Level_SpawnBonus	(slot, type)
+40d010	f	Level_RemoveBonus	(slot, ?)
+40d090	f	Level_AddBangSprite	dynamite/mine fuse sprite
+40d2c0	f	Level_Restore
+40d300	f	Level_BlastWall?	called when a type-0x18 projectile ends
+40d430	f	Menu_ctor
+40d480	f	Menu_dtor
+40d520	f	Menu_StartMenu	(menu id)
+40d670	f	Menu_LoadBackground
+40d740	f	Menu_BuildPage	(page id): texts of every menu page
+40e5b0	f	Menu_LoadLevelPreview
+40e670	f	Menu_Run
+40ea30	f	Menu_DrawCursor?
+40eaa0	f	Menu_DrawOptions
+40ec40	f	Menu_DrawPlayer1Keys
+40ee90	f	Menu_DrawPlayer2Keys
+40f0e0	f	Menu_DrawGameType
+40f200	f	Menu_DrawConnecting
+40f400	f	Menu_DrawCustomLevels
+40f580	f	Menu_DrawWaitStart
+40f6c0	f	Menu_DrawNetworkSettings
+40f940	f	Menu_HandleKey
+40fb90	f	Menu_EditName
+40fc60	f	Menu_ChangeValue	left/right on settings
+40ff00	f	Menu_Select	enter on an item
+410ac0	f	KeyName	DIK scancode -> name
+4111b0	f	MenuCursor_ctor
+411640	f	Net_ctor
+411de0	f	Net_Send	(message, guaranteed?)
+411f20	f	Net_Poll
+4121c0	f	Net_HandleMessage
+4132c0	f	PauseMenu_ctor	pause / level complete / game over screen
+413960	f	PauseMenu_Frame
+413cf0	f	Player_ctor	(level, index, ?)
+414380	f	Player_Update
+414720	f	Player_HandleFire
+414820	f	Player_HandleMove
+414e80	f	Player_AlignToGrid?
+415290	f	Player_CheckHits
+415750	f	Player_CheckPickups
+415850	f	Player_Draw
+4158a0	f	Player_DrawStatus	HUD status box
+415b00	f	Player_Die
+415cb0	f	Player_Respawn
+415d30	f	Player_SetKeys	(up, down, left, right, fire, drop)
+415db0	f	Player_DropMine
+416020	f	Player_GotBonus
+4161a0	f	Player_AddScore
+416250	f	Player_ResetStats
+4162a0	f	Player_Spawn
+4163a0	f	Player_NetSendState
+416400	f	Settings_Save?
+4164a0	f	Settings_Defaults
+416600	f	Settings_Load
+4166a0	f	Sound_Init
+416760	f	Sound_Shutdown
+4167b0	f	Sound_Suspend
+4167e0	f	Sound_Resume
+416810	f	Music_Stop
+416860	f	Music_Play	(file)
+4168f0	f	Music_SetVolume
+416940	f	Sound_SetVolume
+416970	f	Sound_LoadGameSamples
+416c00	f	Sound_FreeSample
+416c20	f	Sound_FreeGameSamples
+416e60	f	Sound_LoadMenuSamples
+416ee0	f	Sound_FreeMenuSamples
+416f50	f	Sound_LoadIntro
+416f80	f	Sound_FreeIntro
+416fc0	f	Sound_PlayIntro
+417030	f	Snd_MenuChoose
+417070	f	Snd_MenuMove
+4170b0	f	Snd_Error
+4170f0	f	Snd_MenuIn
+417130	f	Snd_MenuOut
+417170	f	Snd_PlayerDie
+4171b0	f	Snd_PlayerBorn
+4171f0	f	Snd_PlayerDamage
+417230	f	Snd_Pistol
+417270	f	Snd_Shotgun
+4172b0	f	Snd_Chaingun
+4172f0	f	Snd_Bounce	random bounce1..3
+417370	f	Snd_BigBang
+4173b0	f	Snd_DynyBang
+4173f0	f	Snd_MineBang
+417430	f	Snd_RedBugDamage
+4174b0	f	Snd_RedBugDie
+4174f0	f	Snd_RedBugBorn
+417530	f	Snd_BlueBugDamage
+4175b0	f	Snd_BlueBugDie
+4175f0	f	Snd_BlueBugBorn
+417630	f	Snd_YellowBugDamage
+4176b0	f	Snd_YellowBugDie
+4176f0	f	Snd_YellowBugBorn
+417730	f	Snd_Eat
+417770	f	Snd_NewBonus
+4177b0	f	Snd_BonusGone
+4177f0	f	Snd_GotBonus
+417830	f	Snd_Fuse
+417870	f	Snd_FuseStop
 417900	f	Timer_Tick	returns dt in seconds
+417990	f	Weapon_ctor	(level): gun with 10 bullet sprites
+417bc0	f	Weapon_dtor
+417c00	f	Weapon_Fire	(x, y, dir)
+417d40	f	Weapon_Update	move bullets, wall hits / bounces
+417fe0	f	Weapon_Draw
+418010	f	Weapon_SetType
+418070	f	Weapon_BulletHitWall
+4182c0	f	Input_ctor
 418490	f	Input_ReadKeyboard
 41a10a	f	rand	MSVC LCG: seed = seed*214013 + 2531011; return (seed >> 16) & 0x7fff
 # ---- globals
+422268	l	DIR_X	int[32], 16.16 sin
+4222e8	l	DIR_Y	int[32], 16.16 -cos
 428930	l	g_randSeed
-4297f0	l	g_gameMode	0 single, 1 two players local, 2 deathmatch (net), 3 eatmatch (net)?
-4297f4	l	g_bugs
-429854	l	g_state
-429858	l	g_effects	10 slots
-429570	l	g_keys	DirectInput keyboard state [256]
+429558	l	g_emptyStr	(a single 0 byte used to clear buffers)
 429560	l	g_playLeft
 429564	l	g_playTop
 429568	l	g_playRight
 42956c	l	g_playBottom
+429570	l	g_keys	DirectInput keyboard state [256]
 429670	l	g_projectiles	50 slots
+4297c8	l	g_timer
+4297f0	l	g_gameMode	0 single, 1 two players local, 2 deathmatch (net), 3 eatmatch (net)?
+4297f4	l	g_bugs
+429854	l	g_state
+429858	l	g_effects	10 slots
 429880	l	g_players	4 slots
+429890	l	g_dd
+429894	l	g_sfcFront
+429898	l	g_sfcBack
+42989c	l	g_sfcRedBugs
+4298a0	l	g_sfcBlueBugs
+4298a4	l	g_sfcYellowBugs
+4298a8	l	g_sfcTiles
+4298ac	l	g_sfcWeapons
+4298b0	l	g_sfcFont
+4298b4	l	g_sfcPlayer
+4298b8	l	g_sfcLevel	504x576 pre-rendered level
+4298bc	l	g_sfcBigBang
 4298c4	l	g_level
 4298c8	l	g_font
+4298cc	l	g_input
 4298d0	l	g_net	network session (NULL when not networked)
+4298d4	l	g_blitter
+4298d8	l	g_menu
+4298dc	l	g_pauseMenu
+4298e4	l	g_completro
 4298e8	l	g_intro
 4298f4	l	g_noSound
 4298f8	l	g_force8bit
 429918	l	g_dt
-4297c8	l	g_timer
-422268	l	DIR_X	int[32], 16.16 sin
-4222e8	l	DIR_Y	int[32], 16.16 -cos
+429c1c	l	g_settings	settings block (keys, volumes, names, network)

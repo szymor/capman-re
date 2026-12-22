@@ -1,7 +1,9 @@
 # Capman level, converted from level32.lev
 name = Aliens
 size = 21 24
-bugs = 2 3 2
+bugs_yellow = 3
+bugs_red = 2
+bugs_blue = 2
 player_starts = 7,6  14,6  14,13  7,13
 bug_nest = 18,22
 bonus_spawns = 18,13  2,13  5,1  19,6
