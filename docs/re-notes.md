@@ -160,7 +160,8 @@ Animations (24×24, 10 columns): 0–3 walk up/right/down/left (18 frames ping-p
 | +0x3bc | surface |
 | +0x3e4 | i16 lives (3 in single/hotseat, 0 in network modes) |
 | +0x3e8 | score / kills / capsules |
-| +0x3ec | (0xff) |
+| +0x3ec | last attacker (0xff none) |
+| +0x3ed | current special: bonus id 4..9 (0 none) |
 | +0x3f0 | has keys (local player) |
 | +0x400 | i16 health: **200** |
 | +0x402 | (1) |
@@ -205,9 +206,24 @@ MSVC `rand()` (0x41a10a): `seed = seed * 214013 + 2531011; return (seed >> 16) &
 
 DirectDraw surface management and restore, the alpha-blend LUT blitter (reimplemented with SDL blending), the DirectInput wrapper, MIDAS, and DirectPlay networking (`Net_*`, 0x411640–0x413250) are replaced by the new platform layer and the server–client protocol.
 
+## Bonuses
+
+`Level_SpawnBonus(slot, t)` stores `t + 1` (1..9) at `level+0x270+slot`. `Player_GotBonus` (0x416020):
+
+| id | bonus | effect | score (single/hotseat) |
+|---|---|---|---|
+| 1 | pistol | `Weapon_SetType(0)` | +100 |
+| 2 | shotgun | `Weapon_SetType(1)` | +100 |
+| 3 | chaingun (minigun) | `Weapon_SetType(2)` | +100 |
+| 4, 5, 6 | secondary weapon (mine / dynamite / nuke, exact order to confirm) | stored in `player+0x3ed`; resets speed to 100 and rubber off | +200 |
+| 7 | health | +100, capped at **350** | +300 |
+| 8 | rubber bullets | `weapon+8 = 1` (bounce); speed reset to 100 | +200 |
+| 9 | speed boots | speed **180 px/s** | +200 |
+
+Picking up anything in 4..9 except health replaces the previous special (secondary, rubber or speed): only one is active at a time.
+
 ## Open questions (to settle while porting each module)
 
-- Bonus types 0..8 and their effects (health, speed boots, rubber bullets, mine, dynamite, nuke, shotgun, chaingun, …).
 - Tiles 17 and 18 in the tile sheet, and the level `+0x2b0` table.
 - Exact player movement and turning rules (`Player_HandleMove` 0x414820, `Player_AlignToGrid?` 0x414e80).
 - Scoring values (help files: health 300, speed 200, rubber 200, mine 200, …; bug kill 1000?).

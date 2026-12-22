@@ -167,7 +167,7 @@
 415d30	f	Player_SetKeys	(up, down, left, right, fire, drop)
 415db0	f	Player_DropMine
 416020	f	Player_GotBonus
-4161a0	f	Player_AddScore
+4161a0	f	Player_TakeDamage	(amount, attacker, absolute?)
 416250	f	Player_ResetStats
 4162a0	f	Player_Spawn
 4163a0	f	Player_NetSendState
