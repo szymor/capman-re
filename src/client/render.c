@@ -2,6 +2,8 @@
 #include "client/audio.h"
 #include "client/paths.h"
 
+#include "version.h"
+
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <string.h>
@@ -249,7 +251,7 @@ void render_game(const View *v, const Roster *ro, const Font *font, bool frozen)
     for (int i = 0; i < SIM_MAX_PLAYERS; i++)
         if (v->players[i].present) draw_status(v, ro, font, i);
 
-    const char *line = "V 1.01";
+    const char *line = "V " CAPMAN_VERSION; /* the original: "V 1.01" */
     if (g_message[0] && SDL_GetTicks() < g_message_until && !frozen) line = g_message; /* State_PauseMenu: version only */
     font_draw(font, 10, 585, line, true);
 }

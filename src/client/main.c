@@ -167,7 +167,10 @@ static void set_screen(Screen s, int top_ten)
         break;
     }
     case SCREEN_PLAY:
-        audio_music_stop();
+        /* DoInitGame stops the music; GET READY starts the game song. A network game first
+         * waits in the lobby, which keeps the menu's song (the original set those games up in
+         * its menus). */
+        if (g_play.kind == PLAY_LOCAL) audio_music_stop();
         if (!play_start(&g_play)) { /* back to the menu, which says why */
             g_screen = SCREEN_MENU;
             const char *const *err = play_error();

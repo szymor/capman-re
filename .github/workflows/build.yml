@@ -48,6 +48,7 @@ jobs:
             mingw-w64-ucrt-x86_64-sdl3
             mingw-w64-ucrt-x86_64-sdl3-mixer
             mingw-w64-ucrt-x86_64-enet
+            git
       - uses: actions/checkout@v4
       - name: Build and package
         run: tools/package-windows.sh -G Ninja -DCAPMAN_REQUIRE_ENET=ON

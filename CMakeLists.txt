@@ -65,7 +65,16 @@ target_link_libraries(capman_server PUBLIC capman_net Threads::Threads)
 
 add_executable(capman-server src/server/main.c)
 target_link_libraries(capman-server PRIVATE capman_server)
+target_include_directories(capman-server PRIVATE ${CMAKE_BINARY_DIR}/generated)
+add_dependencies(capman-server capman_version)
 target_compile_definitions(capman-server PRIVATE CAPMAN_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
+
+# The git commit, shown in the game as its version (cmake/version.cmake, at every build).
+add_custom_target(capman_version
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${CMAKE_BINARY_DIR}/generated/version.h
+            -P ${CMAKE_SOURCE_DIR}/cmake/version.cmake
+    BYPRODUCTS ${CMAKE_BINARY_DIR}/generated/version.h
+    COMMENT "Reading the git commit")
 
 # SDL3 client.
 add_executable(capman
@@ -85,6 +94,8 @@ add_executable(capman
     src/client/play.c
 )
 target_link_libraries(capman PRIVATE capman_server PkgConfig::SDL3 PkgConfig::SDL3_MIXER m)
+target_include_directories(capman PRIVATE ${CMAKE_BINARY_DIR}/generated)
+add_dependencies(capman capman_version)
 # Fallback asset location for running from the build tree.
 target_compile_definitions(capman PRIVATE CAPMAN_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
 if(WIN32)

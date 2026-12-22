@@ -856,6 +856,7 @@ MenuResult menu_frame(float dt, MenuChoice *choice)
     switch (M.mode) {
     case MODE_CREDITS: credits_frame(dt); break;
     case MODE_FADE_IN:
+        audio_music_stop(); /* Menu_Run starts the title song afresh, even if it is playing */
         audio_music_play(MUSIC_TITLE);
         M.mode = MODE_IDLE;
         break;

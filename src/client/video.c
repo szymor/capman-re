@@ -142,23 +142,26 @@ void video_begin_frame(void)
     SDL_RenderClear(g_renderer);
 }
 
-void video_blit_alpha(const Image *img, int sx, int sy, int w, int h, int dx, int dy, uint8_t alpha)
+void video_blit_scaled(const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh,
+                       uint8_t alpha)
 {
-    if (!img->tex) return;
-    SDL_FRect src = { (float)sx, (float)sy, (float)w, (float)h };
-    SDL_FRect dst = { (float)dx, (float)dy, (float)w, (float)h };
+    if (!img->tex || sw <= 0 || sh <= 0) return;
+    /* Clip the source to the image (and the destination with it). SDL's GPU renderers do not:
+     * a rectangle off the image repeats its edge pixels. DirectDraw drew nothing for one; the
+     * bugs' death animation ends on such a frame. */
+    float kx = (float)dw / sw, ky = (float)dh / sh;
+    int x0 = SDL_max(sx, 0), y0 = SDL_max(sy, 0);
+    int x1 = SDL_min(sx + sw, img->w), y1 = SDL_min(sy + sh, img->h);
+    if (x1 <= x0 || y1 <= y0) return;
+    SDL_FRect src = { (float)x0, (float)y0, (float)(x1 - x0), (float)(y1 - y0) };
+    SDL_FRect dst = { dx + (x0 - sx) * kx, dy + (y0 - sy) * ky, (x1 - x0) * kx, (y1 - y0) * ky };
     SDL_SetTextureAlphaMod(img->tex, alpha);
     SDL_RenderTexture(g_renderer, img->tex, &src, &dst);
 }
 
-void video_blit_scaled(const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh,
-                       uint8_t alpha)
+void video_blit_alpha(const Image *img, int sx, int sy, int w, int h, int dx, int dy, uint8_t alpha)
 {
-    if (!img->tex) return;
-    SDL_FRect src = { (float)sx, (float)sy, (float)sw, (float)sh };
-    SDL_FRect dst = { (float)dx, (float)dy, (float)dw, (float)dh };
-    SDL_SetTextureAlphaMod(img->tex, alpha);
-    SDL_RenderTexture(g_renderer, img->tex, &src, &dst);
+    video_blit_scaled(img, sx, sy, w, h, dx, dy, w, h, alpha);
 }
 
 void video_blit(const Image *img, int sx, int sy, int w, int h, int dx, int dy)

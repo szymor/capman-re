@@ -19,6 +19,7 @@
 #include "net/cthreads.h"
 #include "net/enet_host.h"
 #include "server/server.h"
+#include "version.h"
 
 #include <limits.h>
 #include <signal.h>
@@ -181,7 +182,7 @@ int main(int argc, char **argv)
     sigaction(SIGTERM, &sa, NULL);
 #endif
     static const char *const MODES[] = { "coop", "deathmatch", "eatmatch" };
-    printf("capman-server: %s, %s, bugs %s, port %u%s\n", cfg.name, MODES[cfg.opt.mode], cfg.opt.bugs ? "on" : "off",
+    printf("capman-server %s: %s, %s, bugs %s, port %u%s\n", CAPMAN_VERSION, cfg.name, MODES[cfg.opt.mode], cfg.opt.bugs ? "on" : "off",
            cfg.port, cfg.discoverable ? ", LAN discovery on" : "");
 
     while (!g_stop) {

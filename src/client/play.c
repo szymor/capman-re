@@ -295,6 +295,10 @@ PlayResult play_frame(float dt, int *top_ten)
         if (latest->phase == PHASE_READY && P.ready_seq != P.level_seq) {
             open_panel(PANEL_GET_READY, latest);
             P.ready_seq = P.level_seq;
+        } else if (latest->phase == PHASE_PLAYING && P.ready_seq != P.level_seq) {
+            /* joined a level already under way: no GET READY, but its song all the same */
+            audio_music_play(MUSIC_GAME);
+            P.ready_seq = P.level_seq;
         } else if (latest->phase == PHASE_LEVEL_COMPLETE && P.complete_seq != P.level_seq) {
             open_panel(PANEL_LEVEL_COMPLETE, latest);
             P.complete_seq = P.level_seq;
