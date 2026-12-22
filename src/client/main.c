@@ -2,7 +2,8 @@
  * g_state dispatch). Games run on an embedded server (a thread, over the loopback transport);
  * the client only sends input and draws what the server sends back.
  *
- * Usage: capman [-2] [level]   start a game at once (-2: two players, hotseat)
+ * Usage: capman [-2] [level]   start a game at once (-2: two players, hotseat); level is a
+ *                              number (1..32) or a level file (.txt) played over and over
  * Keys:  F1 scaling filter, F11 or Alt+Enter fullscreen, F5/F6 sound volume,
  *        F7/F8 music volume; the rest as set up in the options.
  * Test hooks (environment): CAPMAN_WINDOW=WxH, CAPMAN_SEED=n, CAPMAN_AUTOPLAY=1 (random
@@ -101,7 +102,9 @@ int main(int argc, char **argv)
 {
     int first_level = 0, players = 1;
     for (int i = 1; i < argc; i++) {
+        size_t n = SDL_strlen(argv[i]);
         if (SDL_strcmp(argv[i], "-2") == 0) players = 2;
+        else if (n > 4 && SDL_strcasecmp(argv[i] + n - 4, ".txt") == 0) SDL_strlcpy(g_custom, argv[i], sizeof g_custom);
         else first_level = SDL_clamp(SDL_atoi(argv[i]), 1, 32);
     }
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
@@ -129,7 +132,8 @@ int main(int argc, char **argv)
     uint32_t seed = (env = SDL_getenv("CAPMAN_SEED")) ? (uint32_t)SDL_strtoul(env, NULL, 10) : (uint32_t)SDL_GetTicks();
     SDL_srand(seed);
 
-    g_play = (PlayOptions){ PLAY_LOCAL, players, first_level ? first_level : 1, NULL, seed, autoplay, NULL, 0 };
+    g_play = (PlayOptions){ PLAY_LOCAL, players, first_level ? first_level : 1, g_custom[0] ? g_custom : NULL, seed,
+                            autoplay, NULL, 0 };
     g_screen = SCREEN_QUIT; /* nothing to leave yet */
     const char *start = SDL_getenv("CAPMAN_SCREEN");
     const char *join = SDL_getenv("CAPMAN_JOIN");
@@ -142,7 +146,7 @@ int main(int argc, char **argv)
         g_play = (PlayOptions){ PLAY_HOST, players, 1, NULL, seed, autoplay, NULL,
                                 (uint16_t)(port > 0 && port < 65536 ? port : NET_DEFAULT_PORT) };
         set_screen(SCREEN_PLAY, -1);
-    } else if (first_level || autoplay) set_screen(SCREEN_PLAY, -1);
+    } else if (first_level || g_custom[0] || autoplay) set_screen(SCREEN_PLAY, -1);
     else if (start && !SDL_strcmp(start, "menu")) set_screen(SCREEN_MENU, -1);
     else if (start && !SDL_strcmp(start, "completro")) set_screen(SCREEN_COMPLETRO, -1);
     else if (start && start[0] >= '0' && start[0] <= '9') {

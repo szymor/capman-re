@@ -72,6 +72,21 @@ int main(int argc, char **argv)
             compare_original(&lv, path);
         }
     }
+    /* the new test levels: other widths, drawn centred */
+    static const struct { const char *file; int w; } NEW[] = {
+        { "custom_wide_awake.txt", 32 }, { "custom_twin_chambers.txt", 28 }, { "custom_narrow_escape.txt", 13 } };
+    for (size_t i = 0; i < sizeof NEW / sizeof NEW[0]; i++) {
+        LevelData lv;
+        snprintf(path, sizeof path, "%s/%s", argv[1], NEW[i].file);
+        if (level_load_file(&lv, path, err, sizeof err)) { CHECK(0, "%s: %s", path, err); continue; }
+        count++;
+        CHECK(lv.w == NEW[i].w && lv.h == LEVEL_H, "%s: size %dx%d", path, lv.w, lv.h);
+        for (int p = 0; p < 4; p++) {
+            CellPos c = lv.player_start[p];
+            CHECK(!tile_is_wall(lv.tiles[c.y][c.x]), "%s: player %d starts in a wall", path, p + 1);
+        }
+        CHECK(!tile_is_wall(lv.tiles[lv.bug_nest.y][lv.bug_nest.x]), "%s: the bug nest is in a wall", path);
+    }
     printf("%d levels parsed%s, %d failures\n", count, argc > 2 ? " and compared" : "", failures);
     return failures ? 1 : 0;
 }

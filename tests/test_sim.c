@@ -108,10 +108,12 @@ int main(int argc, char **argv)
     const char *dir = argc > 1 ? argv[1] : "assets/levels";
     int levels = 0;
     long total_events = 0;
-    for (int n = 1; n <= 33; n++) {
+    static const char *const CUSTOM[] = { "custom_testi", "custom_wide_awake", "custom_twin_chambers",
+                                          "custom_narrow_escape" };
+    for (int n = 1; n <= 32 + (int)(sizeof CUSTOM / sizeof CUSTOM[0]); n++) {
         char path[512], err[256], name[32];
         if (n <= 32) snprintf(name, sizeof name, "level%02d", n);
-        else snprintf(name, sizeof name, "custom_testi");
+        else snprintf(name, sizeof name, "%s", CUSTOM[n - 33]);
         snprintf(path, sizeof path, "%s/%s.txt", dir, name);
         LevelData lv;
         if (level_load_file(&lv, path, err, sizeof err)) {

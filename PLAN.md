@@ -53,8 +53,14 @@ Done: `src/net/` (wire format, protocol messages, transport interface, loopback,
 
 Done: protocol version 2 (one input per sim step with the last eight resent in every packet, player motion in snapshots for prediction, host and lobby state in the roster, `C_START`). The server queues inputs per client and consumes one per step. The first client is the host; when it leaves, the lowest slot takes over. Only the host's confirmations move the game on, and only the host starts the game from the lobby. The ENet transport (`src/net/enet_host.c`) uses a reliable channel and an unreliable one, with a hard 5 s connect deadline. LAN discovery (`src/net/discovery.c`) is a UDP query and answer on port 26501. The client predicts its own players by replaying unacknowledged inputs through `game_predict_move` on a walls-only copy of the level, and the interpolation delay follows measured jitter. `capman-server` takes the port, mode, bugs, blood, deathmatch minutes, level range or file, name, seed, and whether to answer discovery. In the client, the multiplayer pages follow the original's layout: MULTIPLAYER GAME, NETWORK SETTINGS (an address and port replace the DirectPlay connection rows), and the games list from a LAN search. Also ported: the CURRENT PLAYERS lobby, the quit question on Esc, the network summary panel (winner/loser; only the host continues), GAME HOST, and the error screens for failed connections. The 5 s game timer of the original is now in the sim: deathmatch levels change every N minutes, and co-op gets a new bug every 30 s when bugs are on. `tests/test_net.c` also plays bots over ENet on localhost with prediction checks, tests the lobby, host handover and discovery, and parses addresses. Test hooks: `CAPMAN_HOST=port`, `CAPMAN_JOIN=host[:port]`, `CAPMAN_SCREENSHOT_MS=n`.
 
-### 7. Wide levels and polish
+### 7. Wide levels and polish ✅
 New wide test levels, the scaling comparison and choice of default, settings UI.
+
+Done:
+- **New test levels** in `assets/levels`: `custom_wide_awake.txt` (32 columns, the full playfield, with side and end tunnels), `custom_twin_chambers.txt` (28 columns) and `custom_narrow_escape.txt` (13 columns, to check that narrow levels are centred). They appear in the custom level list. `test_level` checks their size, starts and nest, and `test_sim` plays them in every mode.
+- **Client:** the custom level thumbnail is centred whatever the width. `capman level.txt` plays a level file at once.
+- **Scaling comparison:** a real scene at 1920×1080 and 2560×1440 in every filter. Integer can only use 1× at 1080p, so the game fills a small part of the screen. Smooth is blurry. Sharp (sharp-bilinear) and Pixel art (`SDL_SCALEMODE_PIXELART`) are practically identical: crisp, with a one-pixel blend at the edges. **The default stays Sharp.** The planned load-time pixel-art upscaler (Scale2x/xBRZ) is not done; the result gives no reason for it.
+- **Settings UI:** the options page gains a FULLSCREEN row (kept in step with F11 / Alt+Enter). The network settings came with phase 6.
 
 ### 8. Verification
 Side-by-side comparison with the original under wine; play all levels; ASan/UBSan builds.

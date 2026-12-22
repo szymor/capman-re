@@ -131,12 +131,14 @@ static void load_preview(int index)
     M.preview_color = M.have_preview && M.preview.wall_color >= 0 ? M.preview.wall_color : SDL_rand(3);
 }
 
-/* The thumbnail: the level at a quarter of its size. */
-static void draw_preview(int x, int y)
+/* The thumbnail: the level at a quarter of its size, centred on cx (the original's levels
+ * were all 21 columns wide and drawn from a fixed left edge). */
+static void draw_preview(int cx, int y)
 {
     if (!M.have_preview) return;
     const LevelData *lv = &M.preview;
     const int c = TILE_SIZE / 4;
+    int x = cx - lv->w * c / 2;
     video_fill_rect(x, y, lv->w * c, lv->h * c, (Color){ 0, 0, 0, 255 });
     for (int r = 0; r < lv->h; r++)
         for (int q = 0; q < lv->w; q++) {
@@ -163,7 +165,7 @@ static void build_page(int page)
     switch (page) {
     case PAGE_MAIN: w = 280, h = 285; break;
     case PAGE_NEW_GAME: w = 400, h = 220; break;
-    case PAGE_OPTIONS:
+    case PAGE_OPTIONS: w = 340, h = 310; break; /* one row more than the original */
     case PAGE_KEYS1:
     case PAGE_KEYS2: w = 340, h = 280; break;
     case PAGE_CUSTOM:
@@ -215,7 +217,7 @@ static void build_page(int page)
         text(70, 150, "SELECT CUSTOM LEVEL");
         break;
     case PAGE_OPTIONS:
-        c->count = 5, c->top = 205;
+        c->count = 6, c->top = 205;
         M.back_page = PAGE_MAIN;
         text(w / 2 - 35, 5, "OPTIONS");
         esc_line();
@@ -225,6 +227,7 @@ static void build_page(int page)
         text(70, 150, "PLAYER 1 CONTROLS");
         text(70, 180, "PLAYER 2 CONTROLS");
         text(70, 210, "SHOW BLOOD:");
+        text(70, 240, "FULLSCREEN:");
         break;
     case PAGE_KEYS1:
     case PAGE_KEYS2:
@@ -358,8 +361,9 @@ static void draw_values(void)
         text(210, 90, g_settings.sound_volume ? buf : "NO SOUND");
         snprintf(buf, sizeof buf, "%d  ", g_settings.music_volume);
         text(210, 120, g_settings.music_volume ? buf : "NO MUSIC");
-        framebox_clear(&M.box, 210, 210, 245, 225);
+        framebox_clear(&M.box, 210, 210, 245, 255);
         text(210, 210, g_settings.blood ? "YES" : "NO");
+        text(210, 240, g_settings.fullscreen ? "YES" : "NO"); /* F11 changes it too */
         break;
     case PAGE_KEYS1:
     case PAGE_KEYS2: {
@@ -510,6 +514,10 @@ static void change_value(int dir)
         if (s->music_volume) audio_music_play(MUSIC_TITLE);
         break;
     case 5: s->blood = !s->blood; break;
+    case 6:
+        video_toggle_fullscreen();
+        s->fullscreen = !s->fullscreen;
+        break;
     }
 }
 
@@ -596,6 +604,7 @@ static void select_item(void)
     case PAGE_OPTIONS:
         if (c->index == 3) go_page(PAGE_KEYS1);
         else if (c->index == 4) go_page(PAGE_KEYS2);
+        else if (c->index == 6) change_value(1); /* FULLSCREEN (new): Enter toggles it too */
         break;
     case PAGE_KEYS1:
     case PAGE_KEYS2:
@@ -834,7 +843,7 @@ MenuResult menu_frame(float dt, MenuChoice *choice)
         break;
     default: break;
     }
-    if (M.page == PAGE_CUSTOM && M.mode != MODE_SLIDE_OUT && M.mode != MODE_SLIDE_IN) draw_preview(UI_X0 + 450, 200);
+    if (M.page == PAGE_CUSTOM && M.mode != MODE_SLIDE_OUT && M.mode != MODE_SLIDE_IN) draw_preview(UI_X0 + 450 + 21 * TILE_SIZE / 8, 200);
     if (M.page == PAGE_GAMES && M.mode != MODE_SLIDE_OUT) poll_games();
     if (M.mode != MODE_CREDITS) cursor_update(&M.cursor, dt);
     if (M.error_open) framebox_draw(&M.error, UI_X0 + 200, 200, 255);
