@@ -170,7 +170,7 @@ static void build_page(int page)
     M.target_y = 150;
     switch (page) {
     case PAGE_MAIN: w = 280, h = 285; break;
-    case PAGE_NEW_GAME: w = 400, h = 220; break;
+    case PAGE_NEW_GAME: w = 400, h = M.players == 1 ? 190 : 220; break; /* see new_game_row */
     case PAGE_OPTIONS: w = 340, h = 310; break; /* one row more than the original */
     case PAGE_KEYS1:
     case PAGE_KEYS2: w = 520, h = 350; break; /* wider and taller than the original: gamepads */
@@ -212,15 +212,15 @@ static void build_page(int page)
         text(70, 230, "QUIT GAME");
         break;
     case PAGE_NEW_GAME:
-        c->count = 3, c->top = 205;
+        c->count = M.players == 1 ? 2 : 3, c->top = 205;
         M.back_page = PAGE_MAIN;
         M.chosen_level[0] = 0;
         text(w / 2 - 70, 5, "START NEW GAME");
         esc_line();
         text(70, 60, "START GAME");
         text(70, 90, "PLAYER 1 NAME:");
-        text(70, 120, "PLAYER 2 NAME:");
-        text(70, 150, "SELECT CUSTOM LEVEL");
+        if (M.players == 2) text(70, 120, "PLAYER 2 NAME:");
+        text(70, M.players == 2 ? 150 : 120, "SELECT CUSTOM LEVEL");
         break;
     case PAGE_OPTIONS:
         c->count = 6, c->top = 205;
@@ -360,9 +360,9 @@ static void draw_values(void)
     framebox_begin(&M.box);
     switch (M.page) {
     case PAGE_NEW_GAME:
-        framebox_clear(&M.box, 220, 90, 365, 135);
+        framebox_clear(&M.box, 220, 90, 365, M.players == 2 ? 135 : 105);
         text(220, 90, g_settings.names[0]);
-        text(220, 120, g_settings.names[1]);
+        if (M.players == 2) text(220, 120, g_settings.names[1]);
         break;
     case PAGE_OPTIONS:
         framebox_clear(&M.box, 210, 60, M.box_w - 24, 135);
@@ -458,6 +458,11 @@ static void show_error(const char *l1, const char *l2, const char *l3)
 
 void menu_show_error(const char *l1, const char *l2, const char *l3) { show_error(l1, l2, l3); }
 
+/* START NEW GAME's rows: start, player 1 name, player 2 name, custom level. The original shows
+ * player 2's name for a 1-player game too; here that row is left out, and the cursor index
+ * skips it. */
+static int new_game_row(int index) { return M.players == 1 && index >= 2 ? index + 1 : index; }
+
 /* A text field the cursor is on: where it is drawn (box x), its buffer and its length. */
 typedef struct Field {
     char *text;
@@ -471,7 +476,7 @@ static bool edited_field(Field *f)
     int i = M.cursor.index;
     Settings *st = &g_settings;
     *f = (Field){ NULL, NAME_MAX_LEN, 220, false };
-    if (M.page == PAGE_NEW_GAME && (i == 1 || i == 2)) f->text = st->names[i - 1];
+    if (M.page == PAGE_NEW_GAME && (new_game_row(i) == 1 || new_game_row(i) == 2)) f->text = st->names[i - 1];
     else if (M.page == PAGE_MULTI && i == 3) f->text = st->net_game_name;
     else if (M.page == PAGE_MULTI && (i == 5 || i == 6)) f->text = st->names[i - 5];
     else if (M.page == PAGE_NET_SETTINGS && i == 0) *f = (Field){ st->net_address, 25, 280, false };
@@ -586,7 +591,7 @@ static void select_item(void)
                 show_error("Player must have a name", "", "");
             else
                 M.kind = MENU_LOCAL, M.start = true;
-        } else if (c->index == 3) {
+        } else if (new_game_row(c->index) == 3) {
             M.level_for_net = false;
             go_page(PAGE_CUSTOM);
         }
