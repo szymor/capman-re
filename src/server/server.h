@@ -1,0 +1,44 @@
+/* The game server: owns the simulation, steps it at SIM_HZ, takes players' input and sends
+ * every client the events and a snapshot of each step. Pure C11 (threads.h), no SDL, so the
+ * same code runs headless (capman-server, phase 6) and embedded in the client on a thread.
+ *
+ * Game flow, as in the original (Game_Frame, Level_Complete, StartGameObjects):
+ * - Co-op: levels first_level..last_level in order; "get ready" before each level, ended by
+ *   any player moving or confirming; after the last level the game is won; a confirm after
+ *   game over or the win starts a new game.
+ * - Deathmatch and eatmatch: random levels RandRange(1, last_level), no "get ready"; an
+ *   eatmatch level ends when every capsule is eaten and a confirm moves on.
+ * The game starts when the first client joins and stops when the last one leaves. */
+#ifndef CAPMAN_SERVER_SERVER_H
+#define CAPMAN_SERVER_SERVER_H
+
+#include "net/transport.h"
+#include "sim/game.h"
+
+#define SERVER_MAX_HOSTS   4
+#define SERVER_MAX_CLIENTS SIM_MAX_PLAYERS
+
+typedef struct ServerConfig {
+    GameOptions opt;
+    char levels_dir[512]; /* levelNN.txt files */
+    int first_level, last_level;
+    uint32_t seed;
+} ServerConfig;
+
+typedef struct Server Server;
+
+Server *server_create(const ServerConfig *cfg);
+void server_destroy(Server *s);
+/* Hosts the server accepts clients on; the server takes ownership. */
+bool server_add_host(Server *s, NetHost *h);
+/* Handle the network, run the steps due by now_ns (a monotonic clock) and send the results.
+ * Returns the time of the next step. */
+uint64_t server_update(Server *s, uint64_t now_ns);
+
+/* Runs the server on its own thread until server_thread_stop. */
+bool server_thread_start(Server *s);
+void server_thread_stop(Server *s);
+
+uint64_t server_clock_ns(void);
+
+#endif

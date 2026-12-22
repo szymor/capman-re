@@ -29,6 +29,21 @@ add_library(capman_sim STATIC
 )
 target_include_directories(capman_sim PUBLIC src)
 
+# Protocol and transports: pure C11, shared by the client and the server.
+add_library(capman_net STATIC
+    src/net/protocol.c
+    src/net/loopback.c
+    src/net/client.c
+)
+target_link_libraries(capman_net PUBLIC capman_sim)
+
+# The game server (embedded in the client; headless binary in phase 6).
+find_package(Threads REQUIRED)
+add_library(capman_server STATIC
+    src/server/server.c
+)
+target_link_libraries(capman_server PUBLIC capman_net Threads::Threads)
+
 # SDL3 client.
 add_executable(capman
     src/client/main.c
@@ -39,7 +54,7 @@ add_executable(capman
     src/client/paths.c
     src/client/render.c
 )
-target_link_libraries(capman PRIVATE capman_sim PkgConfig::SDL3 PkgConfig::SDL3_MIXER m)
+target_link_libraries(capman PRIVATE capman_server PkgConfig::SDL3 PkgConfig::SDL3_MIXER m)
 # Fallback asset location for running from the build tree.
 target_compile_definitions(capman PRIVATE CAPMAN_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
 
@@ -56,3 +71,7 @@ endif()
 add_executable(test_sim tests/test_sim.c)
 target_link_libraries(test_sim PRIVATE capman_sim)
 add_test(NAME sim COMMAND test_sim ${CMAKE_SOURCE_DIR}/assets/levels)
+
+add_executable(test_net tests/test_net.c)
+target_link_libraries(test_net PRIVATE capman_server)
+add_test(NAME net COMMAND test_net ${CMAKE_SOURCE_DIR}/assets/levels)

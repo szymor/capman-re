@@ -1,0 +1,417 @@
+#define _POSIX_C_SOURCE 200809L
+#include "server/server.h"
+#include "net/protocol.h"
+
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <threads.h>
+#include <time.h>
+
+#define STEP_NS     (1000000000ull / SIM_HZ)
+#define MAX_CATCHUP 5
+#define LOG_MAX     8192 /* level events kept for clients that join during a level */
+
+typedef struct Client {
+    bool used;
+    bool welcomed;
+    int host, peer;
+    int n;                          /* local players */
+    uint8_t slots[NET_MAX_LOCAL];   /* their player indices */
+    uint8_t input[NET_MAX_LOCAL];
+    uint32_t seq;                   /* last input seq received */
+} Client;
+
+struct Server {
+    ServerConfig cfg;
+    NetHost *hosts[SERVER_MAX_HOSTS];
+    int host_count;
+    Client clients[SERVER_MAX_CLIENTS];
+    Roster roster;
+
+    Game game;
+    bool playing;   /* a game is in progress (at least one client) */
+    bool paused;
+    bool won;       /* co-op: the last level is complete */
+    int level_no;
+    uint32_t games; /* games started, varies the seed */
+    uint32_t frame;
+    uint64_t next_ns;
+
+    ViewLevel level; /* the level as it started */
+    GameEvent log[LOG_MAX];
+    int log_count;
+
+    View view;
+    uint8_t buf[NET_PACKET_MAX];
+
+    thrd_t thread;
+    atomic_bool stop;
+    bool thread_running;
+};
+
+uint64_t server_clock_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+Server *server_create(const ServerConfig *cfg)
+{
+    Server *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
+    s->cfg = *cfg;
+    if (s->cfg.first_level < 1) s->cfg.first_level = 1;
+    if (s->cfg.last_level < s->cfg.first_level) s->cfg.last_level = s->cfg.first_level;
+    return s;
+}
+
+void server_destroy(Server *s)
+{
+    if (!s) return;
+    server_thread_stop(s);
+    for (int i = 0; i < s->host_count; i++) net_destroy(s->hosts[i]);
+    free(s);
+}
+
+bool server_add_host(Server *s, NetHost *h)
+{
+    if (s->host_count >= SERVER_MAX_HOSTS) return false;
+    s->hosts[s->host_count++] = h;
+    return true;
+}
+
+/* ---- sending ------------------------------------------------------------------------ */
+
+static void send_to(Server *s, const Client *c, bool reliable, size_t len)
+{
+    if (len) net_send(s->hosts[c->host], c->peer, reliable, s->buf, len);
+}
+
+static void broadcast(Server *s, bool reliable, size_t len)
+{
+    for (int i = 0; i < SERVER_MAX_CLIENTS; i++)
+        if (s->clients[i].used && s->clients[i].welcomed) send_to(s, &s->clients[i], reliable, len);
+}
+
+static int client_count(const Server *s)
+{
+    int n = 0;
+    for (int i = 0; i < SERVER_MAX_CLIENTS; i++) n += s->clients[i].used && s->clients[i].welcomed;
+    return n;
+}
+
+/* Send the step's events and keep the level events. */
+static void flush_events(Server *s)
+{
+    Game *g = &s->game;
+    if (g->event_count == 0) return;
+    for (int i = 0; i < g->event_count && s->log_count < LOG_MAX; i++)
+        if (event_is_level_event(&g->events[i])) s->log[s->log_count++] = g->events[i];
+    broadcast(s, true, msg_events(s->buf, sizeof s->buf, false, g->event_count, g->events));
+    game_clear_events(g);
+}
+
+static void send_level(Server *s, const Client *c)
+{
+    size_t len = msg_level(s->buf, sizeof s->buf, &s->level);
+    if (c) send_to(s, c, true, len);
+    else broadcast(s, true, len);
+}
+
+/* A joining client: the level as it started, then everything that has happened to it. */
+static void send_level_state(Server *s, const Client *c)
+{
+    send_level(s, c);
+    for (int i = 0; i < s->log_count;) {
+        int n = s->log_count - i < 4096 ? s->log_count - i : 4096;
+        send_to(s, c, true, msg_events(s->buf, sizeof s->buf, true, n, &s->log[i]));
+        i += n;
+    }
+}
+
+static void send_roster(Server *s)
+{
+    broadcast(s, true, msg_roster(s->buf, sizeof s->buf, &s->roster));
+}
+
+static void send_snapshots(Server *s)
+{
+    View *v = &s->view;
+    view_from_game(v, &s->game);
+    v->frame = s->frame;
+    v->flags = (uint8_t)((s->paused ? VIEW_PAUSED : 0) | (s->won ? VIEW_WON : 0));
+    for (int i = 0; i < SERVER_MAX_CLIENTS; i++) {
+        Client *c = &s->clients[i];
+        if (!c->used || !c->welcomed) continue;
+        v->ack_seq = c->seq;
+        send_to(s, c, false, msg_snapshot(s->buf, sizeof s->buf, v));
+    }
+}
+
+/* ---- game flow ---------------------------------------------------------------------- */
+
+static bool start_level(Server *s, int no)
+{
+    char path[600], err[256];
+    LevelData lv;
+    snprintf(path, sizeof path, "%s/level%02d.txt", s->cfg.levels_dir, no);
+    if (level_load_file(&lv, path, err, sizeof err)) {
+        fprintf(stderr, "server: %s\n", err);
+        return false;
+    }
+    flush_events(s);
+    s->level_no = no;
+    s->won = false;
+    s->log_count = 0;
+    game_start_level(&s->game, &lv);
+    view_level_from_game(&s->level, &s->game, no);
+    send_level(s, NULL);
+    flush_events(s);
+    return true;
+}
+
+/* StartGameObjects 0x409f70: networked games pick a random level. */
+static void start_next_level(Server *s, bool first)
+{
+    Game *g = &s->game;
+    int no;
+    if (g->opt.mode == MODE_COOP) no = first ? s->cfg.first_level : s->level_no + 1;
+    else no = game_rand_range(g, 1, s->cfg.last_level);
+    if (!start_level(s, no) && no != s->cfg.first_level) start_level(s, s->cfg.first_level);
+}
+
+static void new_game(Server *s)
+{
+    game_init(&s->game, &s->cfg.opt, s->cfg.seed + s->games++);
+    for (int i = 0; i < SERVER_MAX_CLIENTS; i++) {
+        const Client *c = &s->clients[i];
+        if (c->used && c->welcomed)
+            for (int k = 0; k < c->n; k++) game_add_player(&s->game, c->slots[k]);
+    }
+    s->playing = true;
+    s->paused = false;
+    start_next_level(s, true);
+}
+
+static void confirm(Server *s)
+{
+    Game *g = &s->game;
+    if (!s->playing || s->paused) return;
+    switch (g->phase) {
+    case PHASE_READY: game_begin(g); break;
+    case PHASE_LEVEL_COMPLETE:
+        if (s->won) new_game(s);
+        else if (g->opt.mode == MODE_COOP && s->level_no >= s->cfg.last_level) s->won = true;
+        else start_next_level(s, false);
+        break;
+    case PHASE_GAME_OVER: new_game(s); break;
+    default: break;
+    }
+}
+
+/* ---- clients ------------------------------------------------------------------------ */
+
+static Client *find_client(Server *s, int host, int peer)
+{
+    for (int i = 0; i < SERVER_MAX_CLIENTS; i++)
+        if (s->clients[i].used && s->clients[i].host == host && s->clients[i].peer == peer) return &s->clients[i];
+    return NULL;
+}
+
+static void reject(Server *s, int host, int peer, const char *reason)
+{
+    size_t len = msg_reject(s->buf, sizeof s->buf, reason);
+    net_send(s->hosts[host], peer, true, s->buf, len);
+    net_disconnect(s->hosts[host], peer);
+}
+
+static void handle_hello(Server *s, Client *c, Reader *r)
+{
+    int version, n;
+    char names[NET_MAX_LOCAL][NET_NAME_MAX];
+    if (c->welcomed || !read_hello(r, &version, &n, names)) return;
+    if (version != PROTOCOL_VERSION) {
+        reject(s, c->host, c->peer, "protocol version mismatch");
+        c->used = false;
+        return;
+    }
+    int got = 0;
+    for (int slot = 0; slot < SIM_MAX_PLAYERS && got < n; slot++)
+        if (!s->roster.present[slot]) c->slots[got++] = (uint8_t)slot;
+    if (got < n) {
+        reject(s, c->host, c->peer, "server full");
+        c->used = false;
+        return;
+    }
+    c->n = n;
+    c->welcomed = true;
+    memset(c->input, 0, sizeof c->input);
+    for (int k = 0; k < n; k++) {
+        s->roster.present[c->slots[k]] = true;
+        memcpy(s->roster.names[c->slots[k]], names[k], NET_NAME_MAX);
+    }
+    send_to(s, c, true, msg_welcome(s->buf, sizeof s->buf, n, c->slots));
+    send_roster(s);
+    if (!s->playing) {
+        new_game(s);
+        return;
+    }
+    s->paused = false; /* only a lone client may pause */
+    for (int k = 0; k < n; k++) game_add_player(&s->game, c->slots[k]);
+    send_level_state(s, c);
+    flush_events(s);
+}
+
+static void drop_client(Server *s, Client *c)
+{
+    if (c->welcomed) {
+        for (int k = 0; k < c->n; k++) {
+            s->roster.present[c->slots[k]] = false;
+            s->roster.names[c->slots[k]][0] = 0;
+            if (s->playing) game_remove_player(&s->game, c->slots[k]);
+        }
+    }
+    memset(c, 0, sizeof *c);
+    if (client_count(s) == 0) {
+        s->playing = false;
+        s->paused = false;
+    } else {
+        send_roster(s);
+        flush_events(s);
+    }
+}
+
+static void handle_packet(Server *s, Client *c, const uint8_t *data, size_t len)
+{
+    if (len == 0) return;
+    Reader r = reader(data + 1, len - 1);
+    if (data[0] == C_HELLO) {
+        handle_hello(s, c, &r);
+        return;
+    }
+    if (!c->welcomed) return;
+    switch (data[0]) {
+    case C_INPUT: {
+        uint32_t seq;
+        int n;
+        uint8_t in[NET_MAX_LOCAL];
+        if (!read_input(&r, &seq, &n, in) || (int32_t)(seq - c->seq) <= 0) break;
+        c->seq = seq;
+        for (int k = 0; k < n && k < c->n; k++) c->input[k] = in[k];
+        break;
+    }
+    case C_CONFIRM: confirm(s); break;
+    case C_PAUSE: {
+        bool on;
+        if (read_pause(&r, &on) && client_count(s) == 1 && s->playing) s->paused = on;
+        break;
+    }
+    default: break;
+    }
+}
+
+static void poll_network(Server *s)
+{
+    for (int h = 0; h < s->host_count; h++) {
+        NetEvent ev;
+        while (net_poll(s->hosts[h], &ev)) {
+            Client *c = find_client(s, h, ev.peer);
+            switch (ev.type) {
+            case NET_CONNECT:
+                if (c) break;
+                for (int i = 0; i < SERVER_MAX_CLIENTS && !c; i++)
+                    if (!s->clients[i].used) c = &s->clients[i];
+                if (!c) {
+                    reject(s, h, ev.peer, "server full");
+                    break;
+                }
+                memset(c, 0, sizeof *c);
+                c->used = true;
+                c->host = h;
+                c->peer = ev.peer;
+                break;
+            case NET_RECEIVE:
+                if (c) handle_packet(s, c, ev.data, ev.len);
+                break;
+            case NET_DISCONNECT:
+                if (c) drop_client(s, c);
+                break;
+            default: break;
+            }
+        }
+    }
+}
+
+/* ---- stepping ----------------------------------------------------------------------- */
+
+static void step(Server *s)
+{
+    Game *g = &s->game;
+    uint8_t input[SIM_MAX_PLAYERS] = { 0 };
+    for (int i = 0; i < SERVER_MAX_CLIENTS; i++) {
+        const Client *c = &s->clients[i];
+        if (c->used && c->welcomed)
+            for (int k = 0; k < c->n; k++) input[c->slots[k]] = c->input[k];
+    }
+    s->frame++;
+    if (s->paused) return;
+    if (g->phase == PHASE_READY) /* the "get ready" panel closes when a player moves */
+        for (int i = 0; i < SIM_MAX_PLAYERS; i++)
+            if (g->players[i].present && (input[i] & (IN_UP | IN_DOWN | IN_LEFT | IN_RIGHT))) game_begin(g);
+    game_step(g, input);
+    flush_events(s);
+}
+
+uint64_t server_update(Server *s, uint64_t now_ns)
+{
+    poll_network(s);
+    if (s->next_ns == 0) s->next_ns = now_ns;
+    if ((int64_t)(now_ns - s->next_ns) > (int64_t)(MAX_CATCHUP * STEP_NS)) /* fell behind: drop steps */
+        s->next_ns = now_ns - (MAX_CATCHUP - 1) * STEP_NS;
+    bool stepped = false;
+    while ((int64_t)(now_ns - s->next_ns) >= 0) {
+        if (s->playing) step(s);
+        s->next_ns += STEP_NS;
+        stepped = true;
+    }
+    if (stepped && s->playing) send_snapshots(s);
+    return s->next_ns;
+}
+
+/* ---- thread ------------------------------------------------------------------------- */
+
+static int thread_main(void *arg)
+{
+    Server *s = arg;
+    while (!atomic_load(&s->stop)) {
+        uint64_t now = server_clock_ns();
+        uint64_t next = server_update(s, now);
+        now = server_clock_ns();
+        if ((int64_t)(next - now) > 0) {
+            uint64_t wait = next - now;
+            struct timespec ts = { (time_t)(wait / 1000000000ull), (long)(wait % 1000000000ull) };
+            thrd_sleep(&ts, NULL);
+        }
+    }
+    return 0;
+}
+
+bool server_thread_start(Server *s)
+{
+    if (s->thread_running) return true;
+    atomic_store(&s->stop, false);
+    if (thrd_create(&s->thread, thread_main, s) != thrd_success) return false;
+    s->thread_running = true;
+    return true;
+}
+
+void server_thread_stop(Server *s)
+{
+    if (!s->thread_running) return;
+    atomic_store(&s->stop, true);
+    thrd_join(s->thread, NULL);
+    s->thread_running = false;
+}
