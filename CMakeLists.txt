@@ -24,6 +24,8 @@ pkg_check_modules(SDL3_MIXER REQUIRED IMPORTED_TARGET sdl3-mixer>=3.2)
 # Game logic: pure C, no SDL, shared by the client and the server.
 add_library(capman_sim STATIC
     src/sim/level.c
+    src/sim/sprite.c
+    src/sim/game.c
 )
 target_include_directories(capman_sim PUBLIC src)
 
@@ -35,6 +37,7 @@ add_executable(capman
     src/client/audio.c
     src/client/font.c
     src/client/paths.c
+    src/client/render.c
 )
 target_link_libraries(capman PRIVATE capman_sim PkgConfig::SDL3 PkgConfig::SDL3_MIXER m)
 # Fallback asset location for running from the build tree.
@@ -49,3 +52,7 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/capman/levels)
 else()
     add_test(NAME level COMMAND test_level ${CMAKE_SOURCE_DIR}/assets/levels)
 endif()
+
+add_executable(test_sim tests/test_sim.c)
+target_link_libraries(test_sim PRIVATE capman_sim)
+add_test(NAME sim COMMAND test_sim ${CMAKE_SOURCE_DIR}/assets/levels)

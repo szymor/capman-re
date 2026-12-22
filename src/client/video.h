@@ -30,7 +30,12 @@ bool video_init(const char *title);
 void video_shutdown(void);
 
 bool image_load(Image *img, const char *path); /* PNG */
+bool image_create_target(Image *img, int w, int h); /* transparent; draw into it with video_set_target */
 void image_free(Image *img);
+/* Draw into img instead of the canvas; NULL returns to the canvas. */
+void video_set_target(Image *img);
+/* Restrict drawing to a rectangle; w <= 0 removes the restriction. */
+void video_set_clip(int x, int y, int w, int h);
 
 void video_begin_frame(void);
 void video_end_frame(void);  /* scale the canvas into the window (does not present) */
@@ -40,6 +45,8 @@ bool video_save_screenshot(const char *path); /* the window contents after video
 /* Copy a w x h region at (sx, sy) of img to (dx, dy). alpha 255 = opaque. */
 void video_blit(const Image *img, int sx, int sy, int w, int h, int dx, int dy);
 void video_blit_alpha(const Image *img, int sx, int sy, int w, int h, int dx, int dy, uint8_t alpha);
+void video_blit_scaled(const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh,
+                       uint8_t alpha);
 void video_fill_rect(int x, int y, int w, int h, Color c);
 
 void video_set_filter(VideoFilter f);

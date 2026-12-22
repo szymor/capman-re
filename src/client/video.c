@@ -67,6 +67,36 @@ bool image_load(Image *img, const char *path)
     return true;
 }
 
+bool image_create_target(Image *img, int w, int h)
+{
+    img->w = w;
+    img->h = h;
+    img->tex = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w, h);
+    if (!img->tex) {
+        SDL_Log("target texture: %s", SDL_GetError());
+        return false;
+    }
+    SDL_SetTextureScaleMode(img->tex, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(img->tex, SDL_BLENDMODE_BLEND);
+    SDL_Texture *old = SDL_GetRenderTarget(g_renderer);
+    SDL_SetRenderTarget(g_renderer, img->tex);
+    SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 0);
+    SDL_RenderClear(g_renderer);
+    SDL_SetRenderTarget(g_renderer, old);
+    return true;
+}
+
+void video_set_target(Image *img)
+{
+    SDL_SetRenderTarget(g_renderer, img && img->tex ? img->tex : g_canvas);
+}
+
+void video_set_clip(int x, int y, int w, int h)
+{
+    SDL_Rect r = { x, y, w, h };
+    SDL_SetRenderClipRect(g_renderer, w > 0 ? &r : NULL);
+}
+
 void image_free(Image *img)
 {
     if (img->tex) SDL_DestroyTexture(img->tex);
@@ -85,6 +115,16 @@ void video_blit_alpha(const Image *img, int sx, int sy, int w, int h, int dx, in
     if (!img->tex) return;
     SDL_FRect src = { (float)sx, (float)sy, (float)w, (float)h };
     SDL_FRect dst = { (float)dx, (float)dy, (float)w, (float)h };
+    SDL_SetTextureAlphaMod(img->tex, alpha);
+    SDL_RenderTexture(g_renderer, img->tex, &src, &dst);
+}
+
+void video_blit_scaled(const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh,
+                       uint8_t alpha)
+{
+    if (!img->tex) return;
+    SDL_FRect src = { (float)sx, (float)sy, (float)sw, (float)sh };
+    SDL_FRect dst = { (float)dx, (float)dy, (float)dw, (float)dh };
     SDL_SetTextureAlphaMod(img->tex, alpha);
     SDL_RenderTexture(g_renderer, img->tex, &src, &dst);
 }
@@ -117,6 +157,7 @@ static SDL_Texture *upscale_target(int k)
 void video_end_frame(void)
 {
     int ow, oh;
+    SDL_SetRenderClipRect(g_renderer, NULL);
     SDL_SetRenderTarget(g_renderer, NULL);
     SDL_GetCurrentRenderOutputSize(g_renderer, &ow, &oh);
     SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);

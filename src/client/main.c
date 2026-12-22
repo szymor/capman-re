@@ -1,113 +1,108 @@
-/* Capman client. For now this is the platform-layer test bench (phase 3 of PLAN.md): it shows
- * a level with animated sprites, the HUD column, text, music and sound, and lets you switch
- * the scaling filters. The real game loop replaces it in phase 5.
+/* Capman client. For now it runs the simulation in-process (phase 4 of PLAN.md); the embedded
+ * server and the protocol replace the direct calls in phase 5. Menus are not ported yet.
  *
- * Keys: PgUp/PgDn level, W wall colour, F1 filter, F11 or Alt+Enter fullscreen,
- *       F5/F6 sound volume, F7/F8 music volume, M music, Space sound, Esc quit. */
+ * Usage: capman [-2] [level]     -2: two players on one keyboard (hotseat)
+ * Keys:  player 1 arrows, Right Ctrl fire, Right Shift drop;
+ *        player 2 W A S D, Left Ctrl fire, Left Shift drop;
+ *        Enter continue, P pause, F1 filter, F11 or Alt+Enter fullscreen,
+ *        F5/F6 sound volume, F7/F8 music volume, Esc quit.
+ * Test hooks (environment): CAPMAN_WINDOW=WxH, CAPMAN_FILTER=n, CAPMAN_SEED=n,
+ *        CAPMAN_AUTOPLAY=1 (random input), CAPMAN_SCREENSHOT=file.png and
+ *        CAPMAN_SCREENSHOT_AT=steps (save one frame then quit). */
 #include "client/audio.h"
 #include "client/font.h"
 #include "client/input.h"
 #include "client/paths.h"
+#include "client/render.h"
 #include "client/video.h"
-#include "sim/level.h"
+#include "sim/game.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
+#include <stdlib.h>
 
-#define HUD_W 280
+#define LAST_LEVEL 32
+#define MAX_CATCHUP 5
 
-enum { SHEET_TILES, SHEET_PLAYER, SHEET_YELLOWBUGS, SHEET_REDBUGS, SHEET_BLUEBUGS, SHEET_WEAPONS,
-       SHEET_COUNT };
-static const char *const SHEET_FILES[SHEET_COUNT] = {
-    "gfx/tiles.png", "gfx/player.png", "gfx/yellowbugs.png", "gfx/redbugs.png",
-    "gfx/bluebugs.png", "gfx/weapons.png",
+typedef struct KeySet {
+    SDL_Scancode up, down, left, right, fire, drop;
+} KeySet;
+
+static const KeySet KEYS[2] = {
+    { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RCTRL, SDL_SCANCODE_RSHIFT },
+    { SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_A, SDL_SCANCODE_D, SDL_SCANCODE_LCTRL, SDL_SCANCODE_LSHIFT },
 };
 
-static Image g_sheets[SHEET_COUNT];
+static Game g_game;
 static Font g_font;
-static LevelData g_level;
 static int g_level_no = 1;
-static int g_wall_color;
-static char g_message[128];
+static int g_players = 1;
+static bool g_autoplay;
 
-static bool load_level(int no)
+static uint8_t read_keys(const KeySet *k)
+{
+    uint8_t in = 0;
+    if (key_down(k->up)) in |= IN_UP;
+    if (key_down(k->down)) in |= IN_DOWN;
+    if (key_down(k->left)) in |= IN_LEFT;
+    if (key_down(k->right)) in |= IN_RIGHT;
+    if (key_down(k->fire)) in |= IN_FIRE;
+    if (key_down(k->drop)) in |= IN_DROP;
+    return in;
+}
+
+static uint8_t auto_input(int idx)
+{
+    static uint8_t held[SIM_MAX_PLAYERS];
+    static const uint8_t DIRS4[4] = { IN_UP, IN_DOWN, IN_LEFT, IN_RIGHT };
+    if (SDL_rand(40) == 0) held[idx] = DIRS4[SDL_rand(4)];
+    uint8_t in = held[idx];
+    if (SDL_rand(3) == 0) in |= IN_FIRE;
+    if (SDL_rand(60) == 0) in |= IN_DROP;
+    return in;
+}
+
+static bool start_level(int no)
 {
     char rel[64], err[256];
-    if (no <= 32) snprintf(rel, sizeof rel, "levels/level%02d.txt", no);
-    else snprintf(rel, sizeof rel, "levels/custom_testi.txt");
-    if (level_load_file(&g_level, asset_path(rel), err, sizeof err)) {
+    LevelData lv;
+    snprintf(rel, sizeof rel, "levels/level%02d.txt", no);
+    if (level_load_file(&lv, asset_path(rel), err, sizeof err)) {
         SDL_Log("%s", err);
         return false;
     }
     g_level_no = no;
-    g_wall_color = g_level.wall_color >= 0 ? g_level.wall_color : SDL_rand(3);
+    game_start_level(&g_game, &lv);
+    render_level_start(&g_game);
     return true;
 }
 
-static int level_origin_x(void) { return HUD_W + (CANVAS_W - HUD_W - g_level.w * TILE_SIZE) / 2; }
-static int level_origin_y(void) { return (CANVAS_H - g_level.h * TILE_SIZE) / 2; }
-
-static void draw_level(void)
+static void new_game(uint32_t seed, int level)
 {
-    int ox = level_origin_x(), oy = level_origin_y();
-    int row = g_wall_color * TILE_SIZE;
-    for (int y = 0; y < g_level.h; y++)
-        for (int x = 0; x < g_level.w; x++) {
-            int t = g_level.tiles[y][x], px = ox + x * TILE_SIZE, py = oy + y * TILE_SIZE;
-            if (tile_is_wall((uint8_t)t)) {
-                video_blit(&g_sheets[SHEET_TILES], t * TILE_SIZE, row, TILE_SIZE, TILE_SIZE, px, py);
-                continue;
-            }
-            video_blit(&g_sheets[SHEET_TILES], 0, row, TILE_SIZE, TILE_SIZE, px, py);
-            if (t == TILE_CAPSULE)
-                video_blit(&g_sheets[SHEET_TILES], 16 * TILE_SIZE, row, TILE_SIZE, TILE_SIZE, px, py);
-            else if (t == TILE_MINE)
-                video_blit(&g_sheets[SHEET_WEAPONS], 216, 120, TILE_SIZE, TILE_SIZE, px, py);
-        }
+    GameOptions opt = { MODE_COOP, true, true };
+    game_init(&g_game, &opt, seed);
+    for (int i = 0; i < g_players; i++) game_add_player(&g_game, i);
+    start_level(level);
 }
 
-/* Demo sprites: the four players on their start cells, a bug of each colour at the nest. */
-static void draw_sprites(double t)
+/* The original's pause-menu panels, reduced to a centred caption for now. */
+static void draw_caption(const char *line1, const char *line2)
 {
-    int ox = level_origin_x(), oy = level_origin_y();
-    int walk = (int)(t * 15) % 4;
-    for (int i = 0; i < 4; i++) {
-        CellPos p = g_level.player_start[i];
-        if (!p.x && !p.y) continue;
-        int dir = ((int)t + i) % 4; /* rows: 0/1 = up/right in row 0, 2/3 = down/left in row 1 */
-        int sx = (dir & 1) * 120 + walk * 24, sy = i * 96 + (dir >> 1) * 24;
-        video_blit(&g_sheets[SHEET_PLAYER], sx, sy, 24, 24, ox + p.x * TILE_SIZE, oy + p.y * TILE_SIZE);
-    }
-    static const int pingpong[18] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 3, 2, 1 };
-    int f = pingpong[(int)(t * 15) % 18];
-    for (int b = 0; b < 3; b++) {
-        int dir = ((int)(t / 2) + b) % 4;
-        video_blit(&g_sheets[SHEET_YELLOWBUGS + b], f * 24, dir * 24, 24, 24,
-                   ox + (g_level.bug_nest.x - 1 + b) * TILE_SIZE, oy + g_level.bug_nest.y * TILE_SIZE);
-    }
-}
-
-static void draw_hud(void)
-{
-    static const Color frame = { 40, 40, 90, 255 };
-    for (int i = 0; i < 4; i++) {
-        int y = 10 + i * 125;
-        video_fill_rect(25, y, 230, 120, frame);
-        video_fill_rect(28, y + 3, 224, 114, (Color){ 0, 0, 0, 255 });
-        char line[32];
-        snprintf(line, sizeof line, "PLAYER %d", i + 1);
-        font_draw(&g_font, 40, y + 17, line, true);
-        font_draw(&g_font, 40, y + 60, "HEALTH: 200", true);
-        font_draw(&g_font, 40, y + 75, "SCORE:  0", true);
-        font_draw(&g_font, 40, y + 90, "LIVES:  3", true);
-        video_blit(&g_sheets[SHEET_PLAYER], 0, i * 96, 24, 24, 25 + 192, y + 13);
-    }
+    int w = SDL_max(font_text_width(&g_font, line1), line2 ? font_text_width(&g_font, line2) : 0) + 40;
+    int h = line2 ? 60 : 40;
+    int x = HUD_W + (CANVAS_W - HUD_W - w) / 2, y = (CANVAS_H - h) / 2;
+    video_fill_rect(x, y, w, h, (Color){ 0, 0, 0, 200 });
+    font_draw(&g_font, x + (w - font_text_width(&g_font, line1)) / 2, y + 13, line1, true);
+    if (line2) font_draw(&g_font, x + (w - font_text_width(&g_font, line2)) / 2, y + 33, line2, true);
 }
 
 int main(int argc, char **argv)
 {
-    (void)argc;
-    (void)argv;
+    int first_level = 1;
+    for (int i = 1; i < argc; i++) {
+        if (SDL_strcmp(argv[i], "-2") == 0) g_players = 2;
+        else first_level = SDL_clamp(SDL_atoi(argv[i]), 1, LAST_LEVEL);
+    }
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         SDL_Log("SDL_Init: %s", SDL_GetError());
         return 1;
@@ -117,20 +112,23 @@ int main(int argc, char **argv)
         return 1;
     }
     if (!video_init("Capman")) return 1;
-    for (int i = 0; i < SHEET_COUNT; i++)
-        if (!image_load(&g_sheets[i], asset_path(SHEET_FILES[i]))) return 1;
-    if (!font_load(&g_font, asset_path("gfx/font.png"), 12, 14, -2)) return 1;
+    if (!render_init() || !font_load(&g_font, asset_path("gfx/font.png"), 12, 14, -2)) return 1;
     bool have_audio = audio_init();
-    if (have_audio) audio_music_play(MUSIC_TITLE);
-    if (!load_level(1)) return 1;
+    if (have_audio) audio_music_play(MUSIC_GAME);
 
-    Uint64 start = SDL_GetTicksNS(), last = start;
-    double fps = 0;
+    const char *env;
+    if ((env = SDL_getenv("CAPMAN_FILTER"))) video_set_filter((VideoFilter)SDL_atoi(env));
+    g_autoplay = SDL_getenv("CAPMAN_AUTOPLAY") != NULL;
     const char *shot = SDL_getenv("CAPMAN_SCREENSHOT");
-    int frames = 0;
-    if (SDL_getenv("CAPMAN_FILTER")) video_set_filter((VideoFilter)SDL_atoi(SDL_getenv("CAPMAN_FILTER")));
-    if (SDL_getenv("CAPMAN_LEVEL")) load_level(SDL_atoi(SDL_getenv("CAPMAN_LEVEL")));
-    bool running = true;
+    long shot_at = (env = SDL_getenv("CAPMAN_SCREENSHOT_AT")) ? SDL_atoi(env) : 30;
+    uint32_t seed = (env = SDL_getenv("CAPMAN_SEED")) ? (uint32_t)SDL_strtoul(env, NULL, 10) : (uint32_t)SDL_GetTicks();
+    if (g_autoplay) SDL_srand(seed);
+    new_game(seed, first_level);
+
+    const Uint64 step_ns = SDL_NS_PER_SECOND / SIM_HZ;
+    Uint64 last = SDL_GetTicksNS(), acc = 0;
+    long steps = 0;
+    bool running = true, paused = false;
     while (running) {
         input_begin_frame();
         SDL_Event ev;
@@ -138,42 +136,62 @@ int main(int argc, char **argv)
             if (ev.type == SDL_EVENT_QUIT) running = false;
             input_handle_event(&ev);
         }
+        bool alt = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
         if (key_pressed(SDL_SCANCODE_ESCAPE)) running = false;
-        if (key_pressed(SDL_SCANCODE_F11) ||
-            (key_pressed(SDL_SCANCODE_RETURN) && (SDL_GetModState() & SDL_KMOD_ALT)))
-            video_toggle_fullscreen();
+        if (key_pressed(SDL_SCANCODE_F11) || (key_pressed(SDL_SCANCODE_RETURN) && alt)) video_toggle_fullscreen();
         if (key_pressed(SDL_SCANCODE_F1)) video_set_filter((video_get_filter() + 1) % FILTER_COUNT);
-        if (key_repeated(SDL_SCANCODE_PAGEDOWN)) load_level(g_level_no % 33 + 1);
-        if (key_repeated(SDL_SCANCODE_PAGEUP)) load_level((g_level_no + 31) % 33 + 1);
-        if (key_pressed(SDL_SCANCODE_W)) g_wall_color = (g_wall_color + 1) % 3;
         if (key_repeated(SDL_SCANCODE_F5)) audio_set_sound_volume(audio_sound_volume() - 4);
         if (key_repeated(SDL_SCANCODE_F6)) audio_set_sound_volume(audio_sound_volume() + 4);
         if (key_repeated(SDL_SCANCODE_F7)) audio_set_music_volume(audio_music_volume() - 4);
         if (key_repeated(SDL_SCANCODE_F8)) audio_set_music_volume(audio_music_volume() + 4);
-        if (key_pressed(SDL_SCANCODE_M)) {
-            static int m = MUSIC_TITLE;
-            m = (m + 1) % MUSIC_COUNT;
-            audio_music_play((MusicId)m);
+        if (key_pressed(SDL_SCANCODE_P)) paused = !paused;
+        bool confirm = key_pressed(SDL_SCANCODE_RETURN) && !alt;
+
+        uint8_t in[SIM_MAX_PLAYERS] = { 0 };
+        for (int i = 0; i < g_players; i++) in[i] = g_autoplay ? auto_input(i) : read_keys(&KEYS[i]);
+
+        switch (g_game.phase) {
+        case PHASE_READY: /* the original's "get ready" panel closes when a player moves */
+            for (int i = 0; i < g_players; i++)
+                if (in[i] & (IN_UP | IN_DOWN | IN_LEFT | IN_RIGHT)) game_begin(&g_game);
+            if (confirm) game_begin(&g_game);
+            break;
+        case PHASE_LEVEL_COMPLETE:
+            if (confirm || g_autoplay) {
+                if (g_level_no < LAST_LEVEL) start_level(g_level_no + 1);
+                else new_game(seed + 1, 1); /* the game-completed screen is not ported yet */
+            }
+            break;
+        case PHASE_GAME_OVER:
+            if (confirm || g_autoplay) new_game(++seed, first_level);
+            break;
+        default: break;
         }
-        if (key_pressed(SDL_SCANCODE_SPACE)) audio_play((SoundId)SDL_rand(SND_COUNT));
 
         Uint64 now = SDL_GetTicksNS();
-        double dt = (double)(now - last) / 1e9, t = (double)(now - start) / 1e9;
+        acc += now - last;
         last = now;
-        if (dt > 0) fps = fps * 0.95 + 0.05 / dt;
+        if (acc > MAX_CATCHUP * step_ns) acc = MAX_CATCHUP * step_ns;
+        while (acc >= step_ns) {
+            acc -= step_ns;
+            if (paused || g_game.phase != PHASE_PLAYING) continue;
+            game_step(&g_game, in);
+            render_events(&g_game);
+            game_clear_events(&g_game);
+            steps++;
+        }
 
         video_begin_frame();
-        draw_level();
-        draw_sprites(t);
-        draw_hud();
-        snprintf(g_message, sizeof g_message, "LEVEL %d: %s", g_level_no, g_level.name);
-        font_draw(&g_font, 10, 585, g_message, true);
-        char status[96];
-        snprintf(status, sizeof status, "%s  SND %d  MUS %d  FPS %.0f", video_filter_name(video_get_filter()),
-                 audio_sound_volume(), audio_music_volume(), fps);
+        render_game(&g_game, &g_font);
+        char status[64];
+        snprintf(status, sizeof status, "LEVEL %d", g_level_no);
         font_draw(&g_font, CANVAS_W - 10 - font_text_width(&g_font, status), 585, status, true);
+        if (paused) draw_caption("PAUSED", NULL);
+        else if (g_game.phase == PHASE_READY) draw_caption(g_game.level.name, "GET READY");
+        else if (g_game.phase == PHASE_LEVEL_COMPLETE) draw_caption("LEVEL COMPLETE", "PRESS ENTER");
+        else if (g_game.phase == PHASE_GAME_OVER) draw_caption("GAME OVER", "PRESS ENTER");
         video_end_frame();
-        if (shot && ++frames == 30) { /* CAPMAN_SCREENSHOT=file.png: save one frame and quit */
+        if (shot && steps >= shot_at) {
             if (!video_save_screenshot(shot)) SDL_Log("screenshot: %s", SDL_GetError());
             running = false;
         }
@@ -182,7 +200,7 @@ int main(int argc, char **argv)
 
     audio_shutdown();
     font_free(&g_font);
-    for (int i = 0; i < SHEET_COUNT; i++) image_free(&g_sheets[i]);
+    render_shutdown();
     video_shutdown();
     SDL_Quit();
     return 0;

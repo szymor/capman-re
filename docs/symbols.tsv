@@ -117,7 +117,7 @@
 40cba0	f	ResetBonusTimers
 40cbd0	f	Level_HasBonus
 40cbf0	f	Level_GetBonusSpawn
-40cc40	f	Level_GetWallColour
+40cc40	f	Level_StartShake	nuke screen shake (20 frames, RandRange(-5,5) x/y in Level_Draw)
 40cc60	f	Level_PlaceMine
 40ce00	f	Level_RemoveMine	mine triggered: explode
 40cfa0	f	Level_SpawnBonus	(slot, type)

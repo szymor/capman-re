@@ -215,15 +215,33 @@ DirectDraw surface management and restore, the alpha-blend LUT blitter (reimplem
 | 1 | pistol | `Weapon_SetType(0)` | +100 |
 | 2 | shotgun | `Weapon_SetType(1)` | +100 |
 | 3 | chaingun (minigun) | `Weapon_SetType(2)` | +100 |
-| 4, 5, 6 | secondary weapon (mine / dynamite / nuke, exact order to confirm) | stored in `player+0x3ed`; resets speed to 100 and rubber off | +200 |
+| 4, 5, 6 | mine / dynamite / nuke (`Player_DropMine` 0x415db0) | stored in `player+0x3ed`; resets speed to 100 and rubber off | +200 |
 | 7 | health | +100, capped at **350** | +300 |
 | 8 | rubber bullets | `weapon+8 = 1` (bounce); speed reset to 100 | +200 |
 | 9 | speed boots | speed **180 px/s** | +200 |
 
 Picking up anything in 4..9 except health replaces the previous special (secondary, rubber or speed): only one is active at a time.
 
-## Open questions (to settle while porting each module)
+## Settled while porting (phase 4)
 
-- Tiles 17 and 18 in the tile sheet, and the level `+0x2b0` table.
-- Exact player movement and turning rules (`Player_HandleMove` 0x414820, `Player_AlignToGrid?` 0x414e80).
-- Scoring values (help files: health 300, speed 200, rubber 200, mine 200, …; bug kill 1000?).
+- **Specials:** 4 = mine, put on the cell behind the player (only if it is not a wall); 5 = dynamite and 6 = nuke, dropped as fuse sprites (`Level_AddBangSprite`, slots 0..6) that go off after 2.5 s (20 frames at 8 fps) and 4 s (5 fps) as explosion types 3 and 2. Pressing drop before the first move (direction 1) wastes the special.
+- **Explosions:** the bang sprite (mine 24 px, dynamite 64 px at (x−20, y−20), nuke 128 px at (x−52, y−52)) kills outright what it overlaps, except mine bangs; each of the 16 smoke sprites does 50 damage once per contact; dynamite smoke stops at walls. Dynamite and nukes set off mines in the 3×3 / 5×5 cells from the bang's top-left cell. Mines do 180 damage to whoever steps on them; the mine's owner gets the credit.
+- **Screen shake:** `Level_StartShake` (0x40cc40, was `Level_GetWallColour`) runs for 21 frames when a nuke goes off; `Level_Draw` draws `RandRange(-5,5)` twice per frame for it, so it changes the random sequence.
+- **Random draws in sound code:** `Snd_Bounce` draws `RandRange(0,20)` and plays bounce1..3 only for 0..2; bug damage sounds draw `RandRange(0,2)`. These happen only with sound on; the port always makes them.
+- **Blood** (setting `0x429c44`, default on) also draws random numbers; splats leave a decal (weapons (192,120), 50 % blend) when their animation ends, and the capsule under it is redrawn.
+- **Tiles 17 and 18:** 17 is drawn over an eaten capsule; 18 is blended over it instead when the cell centre is bloody (red > 100).
+- **Translucency:** `Blitter_BlitAlpha` averages source and destination (MMX `(s>>1)+(d>>1)`), with the colour key.
+- **Extra lives** (co-op, in `Player_DrawStatus`): one at each of 50 000, 120 000, 200 000, 300 000 and 400 000 points, message `EXTRA LIFE !`.
+- **Scores:** capsule 10, bug 300, armed bug 1000 (`SCORE +1000 !`), weapon 100, health 300, other bonuses 200. Deathmatch: +1 kill for the attacker; eatmatch: +1 per capsule. Network games reset scores and deaths at each level start.
+- **Player movement:** `Player_HandleMove` turns only when both lookahead points 4 px into the next cell are free and snaps to the corridor when a corner is in the way; `Player_AlignToGrid?` keeps the player centred and stops it 2 px before walls. Players blink and cannot be hurt or pick up bonuses until their first move.
+- **Bug "turning" flag (+0x3ec)** is really the hurt animation (anims 4..7), set by `Bug_Damage`.
+- **Touch damage:** a bug (19×19 box at +5) does 50 damage, again after 1 s of continued contact.
+- **Bullet range:** bullets die when their 5-frame animation ends: pistol 8 fps, shotgun 6, chaingun 5 (rubber: one fps less), so 156 / 208 / 250 px at 250 px/s. Shotgun fires 4 pellets; shotgun and chaingun shots jitter ±5 px (cumulative per pellet).
+- **Bonus lifetime:** 15 s (`15 / dt` frames).
+- **HUD:** status boxes at (25, 20 + 140·index); bottom line shows `V 1.01` or a message for 3 s.
+
+## Open questions
+
+- Verify the port against the original under wine (phase 8): movement timing, bug behaviour, bullet ranges.
+- The player 'born' animation frames (assumed 0..3 from the sheet) and the dynamite bang position (x−20, y−20) were read from partly garbled decompiler output.
+
