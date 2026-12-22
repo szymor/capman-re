@@ -127,7 +127,7 @@ static void lb_destroy(NetHost *h)
     free(e);
 }
 
-static const NetHostOps LOOPBACK_OPS = { lb_poll, lb_send, lb_disconnect, lb_destroy };
+static const NetHostOps LOOPBACK_OPS = { lb_poll, lb_send, lb_disconnect, lb_destroy, NULL };
 
 bool loopback_create(NetHost **server_end, NetHost **client_end)
 {

@@ -1,12 +1,16 @@
-/* Protocol and server tests: message round trips, malformed packets, and whole games played
- * through the server over the loopback transport, including a client joining mid-level.
+/* Protocol and server tests: message round trips, malformed packets, whole games played
+ * through the server over the loopback transport (including a client joining mid-level),
+ * client prediction against the server, and games over ENet with LAN discovery.
  * Usage: test_net <levels dir> */
+#define _POSIX_C_SOURCE 200809L
 #include "net/client.h"
+#include "net/enet_host.h"
 #include "net/loopback.h"
 #include "server/server.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 static int g_failures;
 
@@ -37,8 +41,26 @@ static void test_round_trips(void)
     v1.flags = VIEW_PAUSED;
     v1.shake_x = -5;
     v1.shake_y = 4;
-    v1.players[0] = (ViewPlayer){ true, WEAPON_SHOTGUN, BONUS_NUKE, 150, 3, 123456 };
-    v1.players[2] = (ViewPlayer){ true, WEAPON_PISTOL, 0, -1, -2, -3 };
+    v1.players[0] = (ViewPlayer){ .present = true, .weapon = WEAPON_SHOTGUN, .special = BONUS_NUKE, .health = 150,
+                                  .lives = 3, .score = 123456 };
+    v1.players[2] = (ViewPlayer){ .present = true, .weapon = WEAPON_PISTOL, .health = -1, .lives = -2, .score = -3 };
+    for (int i = 0; i < SIM_MAX_PLAYERS; i += 2) {
+        PlayerMotion *m = &v1.players[i].motion;
+        sprite_init(&m->spr, SK_PLAYER, SHEET_PLAYER);
+        m->spr.x = 300.25f + (float)i;
+        m->spr.y = -12.5f;
+        m->spr.speed = 180;
+        m->spr.dir = 16;
+        m->spr.anim = 9;
+        m->spr.frame = 3;
+        m->spr.anim_time = 3.75f;
+        m->spr.finished = true;
+        m->spr.src_dy = 192;
+        m->wish_dir = 1;
+        m->base_speed = 100;
+        m->hurt = i == 2;
+        m->blinking = i == 0;
+    }
     v1.bonus[1] = BONUS_SPEED;
     v1.sprite_count = VIEW_MAX_SPRITES;
     for (int i = 0; i < v1.sprite_count; i++)
@@ -57,6 +79,11 @@ static void test_round_trips(void)
         r = reader(buf + 1, cut - 1);
         CHECK(!read_snapshot(&r, &v2));
     }
+    /* a non-finite position is rejected */
+    v1.players[0].motion.spr.x = 1.0f / 0.0f;
+    len = msg_snapshot(buf, sizeof buf, &v1);
+    r = reader(buf + 1, len - 1);
+    CHECK(!read_snapshot(&r, &v2));
 
     /* level */
     ViewLevel a = { 0 }, b;
@@ -96,16 +123,21 @@ static void test_round_trips(void)
     r = reader(buf + 1, len - 1);
     CHECK(read_hello(&r, &version, &n, got) && version == PROTOCOL_VERSION && n == 2);
     CHECK(strcmp(got[0], "ALICE") == 0 && strlen(got[1]) == NET_NAME_MAX - 1);
-    uint8_t in[2] = { IN_UP | IN_FIRE, IN_DROP }, in2[2];
+    uint8_t in[3][NET_MAX_LOCAL] = { { IN_UP | IN_FIRE, IN_DROP }, { 0, IN_LEFT }, { IN_RIGHT, 0 } };
+    uint8_t in2[NET_INPUT_MAX][NET_MAX_LOCAL];
     uint32_t seq;
-    len = msg_input(buf, sizeof buf, 77, 2, in);
+    int count;
+    len = msg_input(buf, sizeof buf, 77, 2, 3, in);
     r = reader(buf + 1, len - 1);
-    CHECK(read_input(&r, &seq, &n, in2) && seq == 77 && n == 2 && in2[0] == in[0] && in2[1] == in[1]);
+    CHECK(read_input(&r, &seq, &n, &count, in2) && seq == 77 && n == 2 && count == 3 && memcmp(in, in2, sizeof in) == 0);
+    buf[6] = NET_INPUT_MAX + 1; /* count out of range */
+    r = reader(buf + 1, len - 1);
+    CHECK(!read_input(&r, &seq, &n, &count, in2));
     uint8_t slots[2] = { 1, 3 }, slots2[2];
     len = msg_welcome(buf, sizeof buf, 2, slots);
     r = reader(buf + 1, len - 1);
     CHECK(read_welcome(&r, &version, &n, slots2) && n == 2 && slots2[1] == 3);
-    Roster ro = { { true, false, true, false }, { "A", "", "C", "" } }, ro2;
+    Roster ro = { { true, false, true, false }, { "A", "", "C", "" }, 2, true, MODE_EATMATCH }, ro2;
     len = msg_roster(buf, sizeof buf, &ro);
     r = reader(buf + 1, len - 1);
     CHECK(read_roster(&r, &ro2) && memcmp(&ro, &ro2, sizeof ro) == 0);
@@ -153,7 +185,25 @@ typedef struct Bot {
     NetClient nc;
     Mirror m;
     uint8_t held[NET_MAX_LOCAL];
+    /* prediction check: player 0's predicted position after each input */
+    float pred_x[NC_INPUTS], pred_y[NC_INPUTS];
+    uint32_t pred_seq[NC_INPUTS];
+    int predicted, matched;
 } Bot;
+
+/* Compare the server's state, once it has used an input, with what the client predicted. */
+static void check_prediction(Bot *b)
+{
+    const View *v = netclient_latest(&b->nc);
+    if (!v || v->phase != PHASE_PLAYING) return;
+    uint32_t q = v->ack_seq;
+    int i = (int)(q % NC_INPUTS);
+    if (b->pred_seq[i] != q) return;
+    b->pred_seq[i] = 0;
+    const PlayerMotion *m = &v->players[b->nc.slots[0]].motion;
+    b->predicted++;
+    b->matched += m->spr.x == b->pred_x[i] && m->spr.y == b->pred_y[i];
+}
 
 static void bot_join(Bot *b, Server *s, int n)
 {
@@ -175,7 +225,16 @@ static void bot_frame(Bot *b, uint64_t now)
         if (rnd(40) == 0) b->held[i] = DIRS4[rnd(4)];
         in[i] = b->held[i] | (rnd(3) == 0 ? IN_FIRE : 0) | (rnd(60) == 0 ? IN_DROP : 0);
     }
-    netclient_send_input(&b->nc, in);
+    check_prediction(b);
+    uint32_t before = b->nc.seq;
+    netclient_input(&b->nc, in, now);
+    PlayerMotion m;
+    if (b->nc.seq != before && netclient_predict(&b->nc, 0, &m)) {
+        int i = (int)(b->nc.seq % NC_INPUTS);
+        b->pred_x[i] = m.spr.x;
+        b->pred_y[i] = m.spr.y;
+        b->pred_seq[i] = b->nc.seq;
+    }
     const View *v = netclient_latest(&b->nc);
     if (v && v->phase != PHASE_PLAYING && rnd(30) == 0) netclient_confirm(&b->nc);
 }
@@ -191,7 +250,7 @@ static int capsules(const Mirror *m)
 static void test_game(const char *levels, GameMode mode)
 {
     ServerConfig cfg = { 0 };
-    cfg.opt = (GameOptions){ mode, true, true };
+    cfg.opt = (GameOptions){ mode, true, true, 4 };
     snprintf(cfg.levels_dir, sizeof cfg.levels_dir, "%s", levels);
     cfg.first_level = 1;
     cfg.last_level = 32;
@@ -229,6 +288,10 @@ static void test_game(const char *levels, GameMode mode)
     printf("mode %d: %d levels, %d events, %d sounds, %d capsules left, frame %u\n", mode, a.m.levels, a.m.events,
            a.m.sounds, capsules(&a.m), va ? va->frame : 0);
     CHECK(a.m.levels >= 1 && a.m.sounds > 100);
+    /* prediction agrees with the server except where the server's own events (hits, pickups,
+     * deaths) moved the player */
+    printf("  prediction: %d of %d inputs exact\n", a.matched, a.predicted);
+    CHECK(a.predicted > 1000 && a.matched >= a.predicted * 9 / 10);
 
     /* interpolation never invents sprites and stays between the snapshots */
     const View *iv = netclient_view(&a.nc, now - step / 2);
@@ -241,6 +304,156 @@ static void test_game(const char *levels, GameMode mode)
     server_destroy(s);
 }
 
+/* A lobby: nothing starts until the host says so; only the host moves the game on. */
+static void test_lobby(const char *levels)
+{
+    ServerConfig cfg = { 0 };
+    cfg.opt = (GameOptions){ MODE_EATMATCH, false, true, 4 };
+    snprintf(cfg.levels_dir, sizeof cfg.levels_dir, "%s", levels);
+    cfg.first_level = 1;
+    cfg.last_level = 32;
+    cfg.lobby = true;
+    Server *s = server_create(&cfg);
+    static Bot a, b;
+    const uint64_t step = 1000000000ull / SIM_HZ;
+    uint64_t now = 1000000000ull;
+    bot_join(&a, s, 1);
+    bot_join(&b, s, 2);
+    for (int f = 0; f < 30; f++, now += step) {
+        server_update(s, now);
+        netclient_poll(&a.nc, &HANDLERS, &a.m, now);
+        netclient_poll(&b.nc, &HANDLERS, &b.m, now);
+        if (f == 10) netclient_start(&b.nc); /* not the host: ignored */
+    }
+    CHECK(netclient_is_host(&a.nc) && !netclient_is_host(&b.nc) && a.nc.roster.host == 0);
+    CHECK(!a.nc.roster.started && !a.m.have && !b.m.have && b.nc.roster.mode == MODE_EATMATCH);
+    netclient_start(&a.nc);
+    for (int f = 0; f < 30; f++, now += step) {
+        server_update(s, now);
+        netclient_poll(&a.nc, &HANDLERS, &a.m, now);
+        netclient_poll(&b.nc, &HANDLERS, &b.m, now);
+    }
+    CHECK(a.nc.roster.started && a.m.have && b.m.have && netclient_latest(&b.nc) != NULL);
+    /* the host leaves: the other client takes over */
+    netclient_close(&a.nc);
+    for (int f = 0; f < 5; f++, now += step) {
+        server_update(s, now);
+        netclient_poll(&b.nc, &HANDLERS, &b.m, now);
+    }
+    CHECK(netclient_is_host(&b.nc) && b.nc.roster.host == 1 && b.nc.roster.started);
+    netclient_close(&b.nc);
+    server_update(s, now);
+    server_destroy(s);
+}
+
+/* Two clients over ENet on this machine, one of them found by LAN discovery. */
+static void test_enet(const char *levels)
+{
+    const uint16_t port = 26590;
+    char err[256];
+    ServerConfig cfg = { 0 };
+    cfg.opt = (GameOptions){ MODE_DEATHMATCH, false, true, 4 };
+    snprintf(cfg.levels_dir, sizeof cfg.levels_dir, "%s", levels);
+    cfg.first_level = 1;
+    cfg.last_level = 32;
+    cfg.seed = 7;
+    cfg.port = port;
+    snprintf(cfg.name, sizeof cfg.name, "TEST SERVER");
+    cfg.discoverable = true;
+    NetHost *host = enet_server_host(port, 8, err, sizeof err);
+    if (!host) {
+        printf("enet: skipped (%s)\n", err);
+        return;
+    }
+    Server *s = server_create(&cfg);
+    CHECK(s && server_add_host(s, host));
+
+    Discovery *finder = discovery_finder(err, sizeof err);
+    CHECK(finder != NULL);
+    static Bot a, b;
+    static const char *const NAMES[2] = { "NET1", "NET2" };
+    const uint64_t step = 1000000000ull / SIM_HZ;
+    uint64_t now = server_clock_ns();
+    bool found = false;
+    for (int f = 0; f < 3000; f++, now += step) {
+        if (f == 0) {
+            memset(&a, 0, sizeof a);
+            NetHost *ch = enet_client_host("127.0.0.1", port, err, sizeof err);
+            CHECK(ch != NULL);
+            netclient_init(&a.nc, ch, 2, NAMES);
+        }
+        if (f == 10 && finder) discovery_query(finder);
+        FoundServer fs;
+        while (finder && discovery_found(finder, &fs))
+            if (fs.info.port == port && strcmp(fs.info.name, "TEST SERVER") == 0 && fs.info.mode == MODE_DEATHMATCH) {
+                if (!found) { /* join the server we found */
+                    memset(&b, 0, sizeof b);
+                    NetHost *ch = enet_client_host(fs.address, fs.info.port, err, sizeof err);
+                    CHECK(ch != NULL);
+                    netclient_init(&b.nc, ch, 1, NAMES);
+                }
+                found = true;
+            }
+        server_update(s, now);
+        bot_frame(&a, now);
+        if (found) bot_frame(&b, now);
+        struct timespec ts = { 0, 200000 };
+        nanosleep(&ts, NULL);
+    }
+    CHECK(found);
+    CHECK(a.nc.state == NC_JOINED && b.nc.state == NC_JOINED);
+    CHECK(b.nc.slots[0] == 2 && strcmp(a.nc.roster.names[2], "NET1") == 0);
+    const View *va = netclient_latest(&a.nc), *vb = netclient_latest(&b.nc);
+    CHECK(va && vb && va->frame > 2900 && (int)(va->frame - vb->frame) < 10 && (int)(vb->frame - va->frame) < 10);
+    CHECK(b.m.have && memcmp(a.m.tiles, b.m.tiles, sizeof a.m.tiles) == 0);
+    ServerInfo info;
+    server_info(s, &info);
+    CHECK(info.players == 3 && info.port == port);
+    printf("enet: frame %u, %d events, prediction %d of %d exact\n", va ? va->frame : 0, a.m.events, a.matched,
+           a.predicted);
+    CHECK(a.predicted > 500 && a.matched >= a.predicted * 9 / 10);
+
+    /* a client leaving is noticed at once (no timeout) */
+    netclient_close(&b.nc);
+    for (int f = 0; f < 100; f++, now += step) {
+        server_update(s, now);
+        bot_frame(&a, now);
+        struct timespec ts = { 0, 200000 };
+        nanosleep(&ts, NULL);
+    }
+    CHECK(!a.nc.roster.present[2]);
+    /* the server going away closes the client */
+    server_destroy(s);
+    for (int f = 0; f < 50 && a.nc.state == NC_JOINED; f++) {
+        bot_frame(&a, now);
+        struct timespec ts = { 0, 2000000 };
+        nanosleep(&ts, NULL);
+    }
+    CHECK(a.nc.state == NC_CLOSED);
+    netclient_close(&a.nc);
+    discovery_close(finder);
+
+    /* addresses */
+    char h[64];
+    uint16_t p;
+    CHECK(net_parse_address("example.org", h, sizeof h, &p, 1) && !strcmp(h, "example.org") && p == 1);
+    CHECK(net_parse_address("10.0.0.2:27000", h, sizeof h, &p, 1) && !strcmp(h, "10.0.0.2") && p == 27000);
+    CHECK(net_parse_address("[::1]:5", h, sizeof h, &p, 1) && !strcmp(h, "::1") && p == 5);
+    CHECK(net_parse_address("::1", h, sizeof h, &p, 1) && !strcmp(h, "::1") && p == 1);
+    CHECK(!net_parse_address("host:0", h, sizeof h, &p, 1) && !net_parse_address("host:x", h, sizeof h, &p, 1));
+    CHECK(!net_parse_address("", h, sizeof h, &p, 1));
+    /* discovery datagrams */
+    uint8_t dbuf[256];
+    ServerInfo i1 = { "A SERVER", 26500, MODE_EATMATCH, 3, 4, "LEVEL NAME" }, i2;
+    size_t len = discovery_msg_info(dbuf, sizeof dbuf, &i1);
+    CHECK(discovery_read_info(dbuf, len, &i2) && !strcmp(i1.name, i2.name) && i1.port == i2.port &&
+          i1.mode == i2.mode && i1.players == i2.players && i1.max_players == i2.max_players &&
+          !strcmp(i1.level, i2.level));
+    CHECK(!discovery_read_info(dbuf, len - 1, &i2));
+    len = discovery_msg_query(dbuf, sizeof dbuf);
+    CHECK(discovery_read_query(dbuf, len) && !discovery_read_query(dbuf, len - 1));
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -249,6 +462,8 @@ int main(int argc, char **argv)
     }
     test_round_trips();
     for (int mode = MODE_COOP; mode <= MODE_EATMATCH; mode++) test_game(argv[1], (GameMode)mode);
+    test_lobby(argv[1]);
+    test_enet(argv[1]);
     printf("%d failures\n", g_failures);
     return g_failures != 0;
 }

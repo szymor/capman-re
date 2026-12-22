@@ -102,10 +102,12 @@ void render_events(const GameEvent *events, int n, bool replay)
         case EV_SOUND_STOP:
             if (!replay && e->a < SND_COUNT) audio_stop((SoundId)e->a);
             break;
-        case EV_MESSAGE:
-            if (replay) break;
-            render_message(e->a == MSG_SCORE_1000 ? "SCORE +1000 !" : "EXTRA LIFE !");
+        case EV_MESSAGE: {
+            static const char *const TEXT[] = { "SCORE +1000 !",   "EXTRA LIFE !",       "NEW BUG..10 SECS",
+                                                "NEW BUG..5 SECS", "NEW LEVEL..10 SECS", "NEW LEVEL..5 SECS" };
+            if (!replay && e->a < (int)(sizeof TEXT / sizeof *TEXT)) render_message(TEXT[e->a]);
             break;
+        }
         case EV_CAPSULE_EATEN: /* Level_EatCapsule 0x40c9e0 */
             if (!cell) break;
             g_cells[e->y][e->x] = TILE_EMPTY;

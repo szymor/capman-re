@@ -1,0 +1,181 @@
+/* capman-server: the headless game server. Clients connect over ENet (UDP); with discovery on,
+ * clients on the LAN find it from the multiplayer menu.
+ *
+ * Usage: capman-server [options]
+ *   --port N          UDP game port (default 26500; LAN discovery uses 26501)
+ *   --mode M          coop, deathmatch or eatmatch (default deathmatch)
+ *   --bugs yes|no     bugs in the level (default: yes in coop, no otherwise, as the original)
+ *   --blood yes|no    blood (default yes)
+ *   --minutes N       deathmatch: a new level every N minutes (2..30, default 4)
+ *   --first N --last N  level range (coop plays first..last in order, the other modes pick
+ *                     random levels from 1..last; default 1..32)
+ *   --level FILE      play this level file over and over
+ *   --levels DIR      directory with level01.txt..level32.txt
+ *   --name NAME       server name shown in LAN discovery
+ *   --seed N          random seed (default: from the clock)
+ *   --no-discovery    do not answer LAN discovery
+ * SIGINT or SIGTERM stops it. */
+#define _POSIX_C_SOURCE 200809L
+#include "net/enet_host.h"
+#include "server/server.h"
+
+#include <limits.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+static volatile sig_atomic_t g_stop;
+
+static void on_signal(int sig)
+{
+    (void)sig;
+    g_stop = 1;
+}
+
+static bool is_dir(const char *p)
+{
+    struct stat st;
+    return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/* assets/levels next to the binary, one level up (build tree), installed, or the source tree. */
+static bool find_levels(char *out, size_t n)
+{
+    char exe[PATH_MAX];
+    ssize_t len = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (len > 0) {
+        exe[len] = 0;
+        char *slash = strrchr(exe, '/');
+        if (slash) *slash = 0;
+        const char *rel[] = { "assets/levels", "../assets/levels", "../share/capman/levels" };
+        for (size_t i = 0; i < sizeof rel / sizeof *rel; i++) {
+            char path[PATH_MAX + 32];
+            snprintf(path, sizeof path, "%s/%s", exe, rel[i]);
+            if (strlen(path) < n && is_dir(path)) {
+                memcpy(out, path, strlen(path) + 1);
+                return true;
+            }
+        }
+    }
+#ifdef CAPMAN_SOURCE_ASSETS
+    snprintf(out, n, "%s/levels", CAPMAN_SOURCE_ASSETS);
+    if (is_dir(out)) return true;
+#endif
+    return false;
+}
+
+static bool yes_no(const char *v, bool *out)
+{
+    if (!strcmp(v, "yes") || !strcmp(v, "on") || !strcmp(v, "1")) *out = true;
+    else if (!strcmp(v, "no") || !strcmp(v, "off") || !strcmp(v, "0")) *out = false;
+    else return false;
+    return true;
+}
+
+static int usage(void)
+{
+    fprintf(stderr, "usage: capman-server [--port N] [--mode coop|deathmatch|eatmatch] [--bugs yes|no]\n"
+                    "                     [--blood yes|no] [--minutes N] [--first N] [--last N] [--level FILE]\n"
+                    "                     [--levels DIR] [--name NAME] [--seed N] [--no-discovery]\n");
+    return 2;
+}
+
+int main(int argc, char **argv)
+{
+    ServerConfig cfg = { 0 };
+    cfg.opt = (GameOptions){ MODE_DEATHMATCH, false, true, 4 };
+    cfg.first_level = 1;
+    cfg.last_level = 32;
+    cfg.port = NET_DEFAULT_PORT;
+    cfg.seed = (uint32_t)time(NULL);
+    cfg.discoverable = true;
+    cfg.log = true;
+    gethostname(cfg.name, sizeof cfg.name - 1);
+    int bugs = -1;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        bool b;
+        if (!strcmp(a, "--no-discovery")) {
+            cfg.discoverable = false;
+            continue;
+        }
+        if (!v) return usage();
+        i++;
+        if (!strcmp(a, "--port")) {
+            long p = strtol(v, NULL, 10);
+            if (p < 1 || p > 65535) return usage();
+            cfg.port = (uint16_t)p;
+        } else if (!strcmp(a, "--mode")) {
+            if (!strcmp(v, "coop")) cfg.opt.mode = MODE_COOP;
+            else if (!strcmp(v, "deathmatch")) cfg.opt.mode = MODE_DEATHMATCH;
+            else if (!strcmp(v, "eatmatch")) cfg.opt.mode = MODE_EATMATCH;
+            else return usage();
+        } else if (!strcmp(a, "--bugs")) {
+            if (!yes_no(v, &b)) return usage();
+            bugs = b;
+        } else if (!strcmp(a, "--blood")) {
+            if (!yes_no(v, &cfg.opt.blood)) return usage();
+        } else if (!strcmp(a, "--minutes")) {
+            int m = atoi(v);
+            if (m < 2 || m > 30) return usage();
+            cfg.opt.dm_minutes = (uint8_t)m;
+        } else if (!strcmp(a, "--first")) {
+            cfg.first_level = atoi(v);
+        } else if (!strcmp(a, "--last")) {
+            cfg.last_level = atoi(v);
+        } else if (!strcmp(a, "--level")) {
+            snprintf(cfg.custom_level, sizeof cfg.custom_level, "%s", v);
+        } else if (!strcmp(a, "--levels")) {
+            snprintf(cfg.levels_dir, sizeof cfg.levels_dir, "%s", v);
+        } else if (!strcmp(a, "--name")) {
+            snprintf(cfg.name, sizeof cfg.name, "%s", v);
+        } else if (!strcmp(a, "--seed")) {
+            cfg.seed = (uint32_t)strtoul(v, NULL, 10);
+        } else {
+            return usage();
+        }
+    }
+    cfg.opt.bugs = bugs < 0 ? cfg.opt.mode == MODE_COOP : bugs;
+    cfg.first_level = cfg.first_level < 1 ? 1 : cfg.first_level > 32 ? 32 : cfg.first_level;
+    cfg.last_level = cfg.last_level < cfg.first_level ? cfg.first_level : cfg.last_level > 32 ? 32 : cfg.last_level;
+    if (!cfg.levels_dir[0] && !find_levels(cfg.levels_dir, sizeof cfg.levels_dir) && !cfg.custom_level[0]) {
+        fprintf(stderr, "capman-server: cannot find the levels; use --levels DIR\n");
+        return 1;
+    }
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
+    char err[256];
+    NetHost *host = enet_server_host(cfg.port, 32, err, sizeof err);
+    if (!host) {
+        fprintf(stderr, "capman-server: %s\n", err);
+        return 1;
+    }
+    Server *s = server_create(&cfg);
+    if (!s) return 1;
+    server_add_host(s, host);
+    struct sigaction sa = { .sa_handler = on_signal };
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+    static const char *const MODES[] = { "coop", "deathmatch", "eatmatch" };
+    printf("capman-server: %s, %s, bugs %s, port %u%s\n", cfg.name, MODES[cfg.opt.mode], cfg.opt.bugs ? "on" : "off",
+           cfg.port, cfg.discoverable ? ", LAN discovery on" : "");
+
+    while (!g_stop) {
+        uint64_t next = server_update(s, server_clock_ns());
+        uint64_t now = server_clock_ns();
+        if ((int64_t)(next - now) > 0) {
+            /* wake a little more often than the step rate so input is not held for a whole step */
+            uint64_t wait = next - now;
+            if (wait > 4000000) wait = 4000000;
+            struct timespec ts = { 0, (long)wait };
+            nanosleep(&ts, NULL);
+        }
+    }
+    printf("capman-server: stopping\n");
+    server_destroy(s);
+    return 0;
+}

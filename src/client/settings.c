@@ -20,6 +20,12 @@ void settings_defaults(Settings *s)
     s->blood = true;
     strcpy(s->names[0], "CAPMAN1");
     strcpy(s->names[1], "CAPMAN2");
+    s->net_mode = 1; /* MODE_DEATHMATCH */
+    s->net_local_players = 1;
+    strcpy(s->net_game_name, "CAPMAN");
+    s->net_port = 26500;
+    s->net_bugs = false;
+    s->net_dm_minutes = 4;
     s->filter = 0;
     for (int i = 0; i < BEST_SCORES; i++) s->best[i] = (BestScore){ "CAPMAN", 1000, 1 };
 }
@@ -63,6 +69,13 @@ static void parse_line(Settings *s, char *line, int *best_rows)
     else if (!strcmp(key, "fullscreen")) s->fullscreen = v != 0;
     else if (!strcmp(key, "player1_name")) copy_name(s->names[0], val);
     else if (!strcmp(key, "player2_name")) copy_name(s->names[1], val);
+    else if (!strcmp(key, "net_mode")) s->net_mode = SDL_clamp(v, 0, 2);
+    else if (!strcmp(key, "net_local_players")) s->net_local_players = SDL_clamp(v, 1, 2);
+    else if (!strcmp(key, "net_game_name")) copy_name(s->net_game_name, val);
+    else if (!strcmp(key, "net_address")) snprintf(s->net_address, sizeof s->net_address, "%s", val);
+    else if (!strcmp(key, "net_port")) s->net_port = v >= 1 && v <= 65535 ? v : 26500;
+    else if (!strcmp(key, "net_bugs")) s->net_bugs = v != 0;
+    else if (!strcmp(key, "net_dm_minutes")) s->net_dm_minutes = SDL_clamp(v & ~1, 2, 30);
     else if (!strcmp(key, "best") && *best_rows < BEST_SCORES) {
         /* best = <score> <level> <name> */
         unsigned score, level;
@@ -111,6 +124,10 @@ bool settings_save(void)
     for (int p = 0; p < 2; p++)
         for (int a = 0; a < ACT_COUNT; a++)
             fprintf(f, "player%d_%s = %s\n", p + 1, ACT_NAMES[a], SDL_GetScancodeName(s->keys[p][a]));
+    fprintf(f, "net_mode = %d\nnet_local_players = %d\nnet_game_name = %s\n", s->net_mode, s->net_local_players,
+            s->net_game_name);
+    fprintf(f, "net_address = %s\nnet_port = %d\nnet_bugs = %d\nnet_dm_minutes = %d\n", s->net_address, s->net_port,
+            s->net_bugs, s->net_dm_minutes);
     for (int i = 0; i < BEST_SCORES; i++)
         fprintf(f, "best = %u %u %s\n", s->best[i].score, s->best[i].level, s->best[i].name);
     return fclose(f) == 0;

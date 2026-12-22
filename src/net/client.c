@@ -16,6 +16,7 @@ void netclient_init(NetClient *c, NetHost *host, int n, const char *const names[
     c->n = n < 1 ? 1 : n > NET_MAX_LOCAL ? NET_MAX_LOCAL : n;
     for (int i = 0; i < c->n; i++) snprintf(c->names[i], NET_NAME_MAX, "%s", names[i]);
     c->latest = -1;
+    c->predict = true;
 }
 
 void netclient_close(NetClient *c)
@@ -30,7 +31,10 @@ void netclient_close(NetClient *c)
 
 static void send_msg(NetClient *c, bool reliable, size_t len)
 {
-    if (len && c->host && c->state == NC_JOINED) net_send(c->host, 0, reliable, g_buf, len);
+    if (len && c->host && c->state == NC_JOINED) {
+        net_send(c->host, 0, reliable, g_buf, len);
+        net_flush(c->host);
+    }
 }
 
 static void got_snapshot(NetClient *c, Reader *r, uint64_t now_ns)
@@ -42,6 +46,7 @@ static void got_snapshot(NetClient *c, Reader *r, uint64_t now_ns)
     double sample = v->frame * STEP_NS - (double)now_ns;
     if (c->count == 0 || sample > c->offset_ns) c->offset_ns = sample;
     else c->offset_ns += (sample - c->offset_ns) * 0.02;
+    c->jitter_ns += (c->offset_ns - sample - c->jitter_ns) * 0.05;
     c->arrival[slot] = now_ns;
     c->latest = slot;
     if (c->count < NC_HISTORY) c->count++;
@@ -73,6 +78,7 @@ static void handle(NetClient *c, const NetClientHandlers *h, void *ud, const uin
     case S_LEVEL:
         if (!read_level(&r, &c->level)) break;
         c->have_level = true;
+        game_setup_walls(&c->walls, c->level.tiles, c->level.w, c->level.h);
         if (h && h->level) h->level(ud, &c->level);
         break;
     case S_EVENTS: {
@@ -101,6 +107,7 @@ void netclient_poll(NetClient *c, const NetClientHandlers *h, void *ud, uint64_t
             for (int i = 0; i < c->n; i++) names[i] = c->names[i];
             size_t len = msg_hello(g_buf, sizeof g_buf, c->n, names);
             net_send(c->host, 0, true, g_buf, len);
+            net_flush(c->host);
             break;
         }
         case NET_RECEIVE: handle(c, h, ud, ev.data, ev.len, now_ns); break;
@@ -116,22 +123,103 @@ void netclient_poll(NetClient *c, const NetClientHandlers *h, void *ud, uint64_t
     }
 }
 
-void netclient_send_input(NetClient *c, const uint8_t input[])
+void netclient_input(NetClient *c, const uint8_t input[], uint64_t now_ns)
 {
-    send_msg(c, false, msg_input(g_buf, sizeof g_buf, ++c->seq, c->n, input));
+    if (c->state != NC_JOINED) {
+        c->next_input_ns = 0;
+        return;
+    }
+    if (c->next_input_ns == 0 || (int64_t)(now_ns - c->next_input_ns) > (int64_t)(5 * STEP_NS))
+        c->next_input_ns = now_ns; /* first input, or after a stall */
+    bool due = false;
+    while ((int64_t)(now_ns - c->next_input_ns) >= 0) {
+        c->seq++;
+        memset(c->inputs[c->seq % NC_INPUTS], 0, NET_MAX_LOCAL);
+        memcpy(c->inputs[c->seq % NC_INPUTS], input, (size_t)c->n);
+        c->next_input_ns += (uint64_t)STEP_NS;
+        due = true;
+    }
+    if (!due) return;
+    int count = c->seq < NET_INPUT_MAX ? (int)c->seq : NET_INPUT_MAX;
+    uint8_t in[NET_INPUT_MAX][NET_MAX_LOCAL];
+    for (int i = 0; i < count; i++)
+        memcpy(in[i], c->inputs[(c->seq - (uint32_t)(count - 1 - i)) % NC_INPUTS], NET_MAX_LOCAL);
+    send_msg(c, false, msg_input(g_buf, sizeof g_buf, c->seq, c->n, count, in));
 }
 
 void netclient_confirm(NetClient *c) { send_msg(c, true, msg_simple(g_buf, sizeof g_buf, C_CONFIRM)); }
+
+void netclient_start(NetClient *c) { send_msg(c, true, msg_simple(g_buf, sizeof g_buf, C_START)); }
+
+bool netclient_is_host(const NetClient *c)
+{
+    if (c->state != NC_JOINED) return false;
+    for (int k = 0; k < c->n; k++)
+        if (c->roster.host == c->slots[k]) return true;
+    return false;
+}
 
 void netclient_pause(NetClient *c, bool on) { send_msg(c, true, msg_pause(g_buf, sizeof g_buf, on)); }
 
 const View *netclient_latest(const NetClient *c) { return c->latest >= 0 ? &c->history[c->latest] : NULL; }
 
+bool netclient_predict(const NetClient *c, int k, PlayerMotion *m)
+{
+    if (c->latest < 0 || k < 0 || k >= c->n) return false;
+    const View *l = &c->history[c->latest];
+    const ViewPlayer *p = &l->players[c->slots[k]];
+    uint32_t pending = c->seq - l->ack_seq;
+    if (!c->have_level || l->phase != PHASE_PLAYING || (l->flags & VIEW_PAUSED) || !p->present || p->motion.dying ||
+        pending >= NC_INPUTS)
+        return false;
+    *m = p->motion;
+    for (uint32_t q = l->ack_seq + 1; q != c->seq + 1; q++) game_predict_move(&c->walls, m, c->inputs[q % NC_INPUTS][k]);
+    return true;
+}
+
+/* Replace local player k's sprite in o with its predicted one. */
+static void predict(NetClient *c, View *o, int k)
+{
+    PlayerMotion m;
+    int slot = c->slots[k];
+    if (!c->predict || !netclient_predict(c, k, &m)) return;
+
+    int id = ID_PLAYER + slot, at = -1;
+    for (int i = 0; i < o->sprite_count; i++)
+        if (o->sprites[i].id == id) at = i;
+    static View one; /* only its first sprite is used */
+    one.sprite_count = 0;
+    view_add_sprite(&one, id, &m.spr, 0);
+    if (at >= 0 && one.sprite_count) {
+        o->sprites[at] = one.sprites[0];
+    } else if (at >= 0) { /* hidden (blinking) */
+        memmove(&o->sprites[at], &o->sprites[at + 1], (size_t)(o->sprite_count - at - 1) * sizeof *o->sprites);
+        o->sprite_count--;
+    } else if (one.sprite_count && o->sprite_count < VIEW_MAX_SPRITES) { /* shown before the server shows it */
+        int i = 0;
+        while (i < o->sprite_count && (o->sprites[i].id < ID_PLAYER || o->sprites[i].id < id)) i++;
+        memmove(&o->sprites[i + 1], &o->sprites[i], (size_t)(o->sprite_count - i) * sizeof *o->sprites);
+        o->sprites[i] = one.sprites[0];
+        o->sprite_count++;
+    }
+}
+
+static const View *with_prediction(NetClient *c, const View *v)
+{
+    View *o = &c->out;
+    if (v != o) *o = *v;
+    for (int k = 0; k < c->n; k++) predict(c, o, k);
+    return o;
+}
+
 const View *netclient_view(NetClient *c, uint64_t now_ns)
 {
     if (c->latest < 0) return NULL;
-    /* the server time to show, one step behind the newest snapshot we expect to have */
-    double t = (double)now_ns + c->offset_ns - STEP_NS;
+    /* the server time to show: one step behind the newest snapshot we expect to have, plus
+     * room for late ones */
+    double delay = STEP_NS + 2 * c->jitter_ns;
+    if (delay > 6 * STEP_NS) delay = 6 * STEP_NS;
+    double t = (double)now_ns + c->offset_ns - delay;
     const View *a = NULL, *b = NULL;
     for (int k = 0; k < c->count; k++) { /* newest first */
         const View *v = &c->history[(c->latest - k + NC_HISTORY) % NC_HISTORY];
@@ -141,8 +229,8 @@ const View *netclient_view(NetClient *c, uint64_t now_ns)
         }
         b = v;
     }
-    if (!a) return b; /* older than everything we have */
-    if (!b) return a; /* newer than everything: hold the newest */
+    if (!a) return with_prediction(c, b); /* older than everything we have */
+    if (!b) return with_prediction(c, a); /* newer than everything: hold the newest */
     double f = (t - a->frame * STEP_NS) / ((double)(b->frame - a->frame) * STEP_NS);
 
     static int16_t index[VIEW_MAX_SPRITES];
@@ -160,5 +248,5 @@ const View *netclient_view(NetClient *c, uint64_t now_ns)
         s->x = (int16_t)(s->x + (int)(dx * f + (dx < 0 ? -0.5 : 0.5)));
         s->y = (int16_t)(s->y + (int)(dy * f + (dy < 0 ? -0.5 : 0.5)));
     }
-    return o;
+    return with_prediction(c, o);
 }

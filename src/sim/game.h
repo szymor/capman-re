@@ -76,7 +76,14 @@ typedef enum EventType {
     EV_PLAYER_OUT,      /* a = player, out of lives */
 } EventType;
 
-typedef enum MessageId { MSG_SCORE_1000, MSG_EXTRA_LIFE } MessageId;
+typedef enum MessageId {
+    MSG_SCORE_1000,
+    MSG_EXTRA_LIFE,
+    MSG_NEW_BUG_10,   /* NEW BUG..10 SECS */
+    MSG_NEW_BUG_5,
+    MSG_NEW_LEVEL_10, /* NEW LEVEL..10 SECS (deathmatch) */
+    MSG_NEW_LEVEL_5,
+} MessageId;
 
 typedef struct GameEvent {
     uint8_t type, a;
@@ -153,6 +160,7 @@ typedef struct GameOptions {
     GameMode mode;
     bool bugs;   /* the original's network games have no bugs by default */
     bool blood;  /* gore setting; it also changes the random number sequence */
+    uint8_t dm_minutes; /* deathmatch: a new level after this long (2..30; 0 = 4, the default) */
 } GameOptions;
 
 typedef struct Game {
@@ -161,6 +169,10 @@ typedef struct Game {
     uint32_t rng;
     uint32_t tick;
     uint32_t now_ms;
+    /* the original's 5 s window timer (WM_TIMER in WndProc 0x408a80): new bugs in co-op, the
+     * deathmatch level time; it runs only while the game is played */
+    uint32_t timer_steps; /* steps since the last tick */
+    uint16_t timer_secs;  /* g_timerSecs 0x429900 */
 
     /* level */
     LevelData level;
@@ -195,6 +207,9 @@ void game_remove_player(Game *g, int idx);
 void game_start_level(Game *g, const LevelData *lv);
 /* Leave PHASE_READY. */
 void game_begin(Game *g);
+/* The game carries on after a pause: the original re-armed its 5 s timer (SetTimer) when a
+ * panel closed, so the period starts again. game_begin does this too. */
+void game_restart_timer(Game *g);
 /* One step of 1/SIM_HZ s. Does nothing unless the phase is PLAYING. */
 void game_step(Game *g, const uint8_t input[SIM_MAX_PLAYERS]);
 void game_clear_events(Game *g);
@@ -202,6 +217,21 @@ void game_clear_events(Game *g);
 /* MSVC rand() and RandRange(lo, hi), inclusive; exposed for the server's level picks. */
 int game_rand(Game *g);
 int game_rand_range(Game *g, int lo, int hi);
+
+/* Client-side prediction (not in the original): the state that moves a player, and the part
+ * of Player_Update that moves it, run on a Game that holds only the level's walls. Firing,
+ * pickups, damage and capsules stay with the server. */
+typedef struct PlayerMotion {
+    Sprite spr;
+    uint8_t wish_dir;
+    float base_speed;
+    bool dying, hurt, blinking;
+} PlayerMotion;
+void game_player_motion(const Game *g, int idx, PlayerMotion *m);
+/* Just the walls and the wrap-around bounds of a level: enough for game_predict_move. */
+void game_setup_walls(Game *g, const uint8_t tiles[LEVEL_H][LEVEL_MAX_W], int w, int h);
+/* One step of player movement with input in. */
+void game_predict_move(const Game *g, PlayerMotion *m, uint8_t in);
 
 /* Level geometry helpers (also used by the client). */
 int game_tile_at(const Game *g, int px, int py); /* 0 outside the grid */

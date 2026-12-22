@@ -8,8 +8,10 @@
  * Test hooks (environment): CAPMAN_WINDOW=WxH, CAPMAN_SEED=n, CAPMAN_AUTOPLAY=1 (random
  *        input, panels closed at once, a new game after game over), CAPMAN_SCREEN=intro|menu|
  *        completro|n (start there; n = menu page), CAPMAN_SCREENSHOT=file.png and
- *        CAPMAN_SCREENSHOT_AT=n (in a game: server frames, elsewhere: drawn frames),
- *        CAPMAN_SCREENSHOT_DIR=dir (F12 saves dir/shotNN.png). */
+ *        CAPMAN_SCREENSHOT_AT=n (in a game: server frames, elsewhere and in the lobby: drawn frames),
+ *        CAPMAN_SCREENSHOT_MS=n (instead: n ms after the start),
+ *        CAPMAN_SCREENSHOT_DIR=dir (F12 saves dir/shotNN.png), CAPMAN_JOIN=host[:port] (join that
+ *        game at once), CAPMAN_HOST=port (create a network game at once). */
 #include "client/audio.h"
 #include "client/font.h"
 #include "client/input.h"
@@ -21,6 +23,7 @@
 #include "client/settings.h"
 #include "client/ui.h"
 #include "client/video.h"
+#include "net/enet_host.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -32,6 +35,7 @@ typedef enum Screen { SCREEN_INTRO, SCREEN_MENU, SCREEN_PLAY, SCREEN_COMPLETRO, 
 static Screen g_screen;
 static PlayOptions g_play;
 static char g_custom[1024];
+static char g_address[ADDRESS_MAX];
 static int g_top_ten = -1; /* carried from a completed game through the completed screen */
 
 static void set_screen(Screen s, int top_ten)
@@ -47,10 +51,20 @@ static void set_screen(Screen s, int top_ten)
     bool ok = true;
     switch (s) {
     case SCREEN_INTRO: ok = intro_start(); break;
-    case SCREEN_MENU: ok = menu_open(top_ten); break;
+    case SCREEN_MENU: {
+        const char *const *err = play_error();
+        ok = menu_open(top_ten);
+        if (ok && err) menu_show_error(err[0], err[1], err[2]);
+        break;
+    }
     case SCREEN_PLAY:
         audio_music_stop();
-        ok = play_start(&g_play);
+        if (!play_start(&g_play)) { /* back to the menu, which says why */
+            g_screen = SCREEN_MENU;
+            const char *const *err = play_error();
+            ok = menu_open(-1);
+            if (ok && err) menu_show_error(err[0], err[1], err[2]);
+        }
         break;
     case SCREEN_COMPLETRO: ok = completro_start(); break;
     default: break;
@@ -111,13 +125,24 @@ int main(int argc, char **argv)
     bool autoplay = SDL_getenv("CAPMAN_AUTOPLAY") != NULL;
     const char *shot = SDL_getenv("CAPMAN_SCREENSHOT");
     long shot_at = (env = SDL_getenv("CAPMAN_SCREENSHOT_AT")) ? SDL_atoi(env) : 30;
+    long shot_ms = (env = SDL_getenv("CAPMAN_SCREENSHOT_MS")) ? SDL_atoi(env) : 0;
     uint32_t seed = (env = SDL_getenv("CAPMAN_SEED")) ? (uint32_t)SDL_strtoul(env, NULL, 10) : (uint32_t)SDL_GetTicks();
     SDL_srand(seed);
 
-    g_play = (PlayOptions){ players, first_level ? first_level : 1, NULL, seed, autoplay };
+    g_play = (PlayOptions){ PLAY_LOCAL, players, first_level ? first_level : 1, NULL, seed, autoplay, NULL, 0 };
     g_screen = SCREEN_QUIT; /* nothing to leave yet */
     const char *start = SDL_getenv("CAPMAN_SCREEN");
-    if (first_level || autoplay) set_screen(SCREEN_PLAY, -1);
+    const char *join = SDL_getenv("CAPMAN_JOIN");
+    uint16_t join_port;
+    if (join && net_parse_address(join, g_address, sizeof g_address, &join_port, NET_DEFAULT_PORT)) {
+        g_play = (PlayOptions){ PLAY_JOIN, players, 1, NULL, seed, autoplay, g_address, join_port };
+        set_screen(SCREEN_PLAY, -1);
+    } else if (SDL_getenv("CAPMAN_HOST")) {
+        int port = SDL_atoi(SDL_getenv("CAPMAN_HOST"));
+        g_play = (PlayOptions){ PLAY_HOST, players, 1, NULL, seed, autoplay, NULL,
+                                (uint16_t)(port > 0 && port < 65536 ? port : NET_DEFAULT_PORT) };
+        set_screen(SCREEN_PLAY, -1);
+    } else if (first_level || autoplay) set_screen(SCREEN_PLAY, -1);
     else if (start && !SDL_strcmp(start, "menu")) set_screen(SCREEN_MENU, -1);
     else if (start && !SDL_strcmp(start, "completro")) set_screen(SCREEN_COMPLETRO, -1);
     else if (start && start[0] >= '0' && start[0] <= '9') {
@@ -154,8 +179,10 @@ int main(int argc, char **argv)
             switch (menu_frame(dt, &choice)) {
             case MENU_START_GAME:
                 snprintf(g_custom, sizeof g_custom, "%s", choice.custom_level);
-                g_play = (PlayOptions){ choice.players, 1, g_custom[0] ? g_custom : NULL, (uint32_t)SDL_GetTicks(),
-                                        false };
+                snprintf(g_address, sizeof g_address, "%s", choice.address);
+                static const PlayKind KINDS[] = { PLAY_LOCAL, PLAY_HOST, PLAY_JOIN };
+                g_play = (PlayOptions){ KINDS[choice.kind], choice.players, 1, g_custom[0] ? g_custom : NULL,
+                                        (uint32_t)SDL_GetTicks(), false, g_address, choice.port };
                 set_screen(SCREEN_PLAY, -1);
                 break;
             case MENU_QUIT: set_screen(SCREEN_QUIT, -1); break;
@@ -192,8 +219,8 @@ int main(int argc, char **argv)
             snprintf(path, sizeof path, "%s/shot%02d.png", shot_dir, shot_no++);
             if (!video_save_screenshot(path)) SDL_Log("screenshot: %s", SDL_GetError());
         }
-        long at = g_screen == SCREEN_PLAY ? (long)play_frames() : frames;
-        if (shot && at >= shot_at) {
+        long at = g_screen == SCREEN_PLAY && play_frames() ? (long)play_frames() : frames; /* the lobby: drawn */
+        if (shot && (shot_ms ? (long)SDL_GetTicks() >= shot_ms : at >= shot_at)) {
             if (!video_save_screenshot(shot)) SDL_Log("screenshot: %s", SDL_GetError());
             set_screen(SCREEN_QUIT, -1);
             break;

@@ -5,6 +5,8 @@
 #include "client/paths.h"
 #include "client/settings.h"
 #include "client/ui.h"
+#include "net/discovery.h"
+#include "net/enet_host.h"
 #include "sim/level.h"
 
 #include <SDL3/SDL.h>
@@ -19,6 +21,9 @@ enum {
     PAGE_OPTIONS = 2,
     PAGE_KEYS1 = 3,
     PAGE_KEYS2 = 4,
+    PAGE_NET_SETTINGS = 5,
+    PAGE_MULTI = 6,
+    PAGE_GAMES = 8, /* the games found on the LAN */
     PAGE_CREDITS = 10,
     PAGE_CUSTOM = 11,
     PAGE_BEST = 12,
@@ -29,6 +34,8 @@ enum { MODE_FADE_IN, MODE_IDLE, MODE_EDIT, MODE_SLIDE_IN, MODE_SLIDE_OUT, MODE_C
 
 #define BOX_X 50
 #define MAX_CUSTOM 256
+#define MAX_FOUND 15
+#define QUERY_MS 3000 /* Menu_DrawWaitStart asked for sessions every 3 s */
 
 typedef struct CustomLevel {
     char name[64];
@@ -58,7 +65,19 @@ static struct {
     FrameBox error;
     bool error_open;
     char chosen_level[1024];
+    bool level_for_net;      /* the custom level page was opened from the multiplayer page */
+    MenuKind kind;
+    char join_address[ADDRESS_MAX];
+    uint16_t join_port;
+    char port_text[6];
+    /* LAN games */
+    Discovery *finder;
+    FoundServer found[MAX_FOUND];
+    int found_count;
+    uint64_t last_query;
 } M;
+
+static const char *const MODE_NAMES[3] = { "COOPERATIVE", "DEATHMATCH", "EATMATCH" };
 
 static const char *const FILTER_LABELS[FILTER_COUNT] = { "SHARP", "PIXEL ART", "INTEGER", "SMOOTH" };
 
@@ -147,7 +166,10 @@ static void build_page(int page)
     case PAGE_OPTIONS:
     case PAGE_KEYS1:
     case PAGE_KEYS2: w = 340, h = 280; break;
-    case PAGE_CUSTOM: w = 270, h = 500, M.target_y = 50; break;
+    case PAGE_CUSTOM:
+    case PAGE_GAMES: w = 270, h = 500, M.target_y = 50; break;
+    case PAGE_MULTI: w = 400, h = 380; break;
+    case PAGE_NET_SETTINGS: w = 550, h = 200; break;
     case PAGE_BEST: w = 452, h = 290; break;
     case PAGE_CREDITS:
         M.box_w = 700, M.box_h = 300;
@@ -217,10 +239,55 @@ static void build_page(int page)
         text(70, 180, "FIRE:");
         text(70, 210, "USE SPECIAL:");
         break;
+    case PAGE_MULTI:
+        c->count = 8, c->top = 205;
+        M.back_page = PAGE_MAIN;
+        text(w / 2 - 80, 5, "MULTIPLAYER GAME");
+        esc_line();
+        text(70, 60, "CREATE NEW GAME");
+        text(70, 90, "JOIN EXISTING GAME");
+        text(70, 120, "GAMETYPE:");
+        text(70, 150, "GAME NAME:");
+        text(70, 180, "LOCAL PLAYERS:");
+        text(70, 210, "PLAYER 1 NAME:");
+        text(70, 240, "PLAYER 2 NAME:");
+        text(70, 270, "CHOOSE CUSTOM LEVEL");
+        text(70, 300, "NETWORK SETTINGS/OPTIONS");
+        break;
+    case PAGE_NET_SETTINGS:
+        /* the original's connection type, modem, dial number and COM port rows are gone */
+        c->count = 3, c->top = 205;
+        M.back_page = PAGE_MULTI;
+        snprintf(M.port_text, sizeof M.port_text, "%d", g_settings.net_port);
+        text(w / 2 - 80, 5, "NETWORK SETTINGS");
+        esc_line();
+        text(70, 60, "IP ADDRESS / DOMAIN:");
+        text(70, 90, "PORT NUMBER:");
+        text(70, 120, "BUGS IN MULTIPLAYER GAME:");
+        text(70, 150, "DEATHMATCH NEW LEVEL IN:");
+        break;
+    case PAGE_GAMES: {
+        static const char *const TITLES[3] = { "CO-OP GAMES:", "DEATHMATCH GAMES:", "EATMATCH GAMES:" };
+        static const int TX[3] = { 60, 85, 75 };
+        c->top = 75, c->wrap = false;
+        c->count = -1;
+        M.back_page = PAGE_MULTI;
+        M.found_count = 0;
+        M.last_query = 0;
+        if (!M.finder) {
+            char err[128];
+            M.finder = discovery_finder(err, sizeof err);
+            if (!M.finder) SDL_Log("LAN search: %s", err);
+        }
+        text(w / 2 - TX[g_settings.net_mode], 5, TITLES[g_settings.net_mode]);
+        esc_line();
+        break;
+    }
     case PAGE_CUSTOM:
         c->top = 75, c->wrap = false;
         scan_levels();
         c->count = M.level_count - 1;
+        M.back_page = M.level_for_net ? PAGE_MULTI : PAGE_NEW_GAME;
         load_preview(0);
         text(w / 2 - 70, 5, "CUSTOM LEVELS:");
         esc_line();
@@ -260,6 +327,10 @@ static void build_page(int page)
 /* 0x410a50: slide the page away and bring in another. */
 static void go_page(int page)
 {
+    if (M.page == PAGE_GAMES && M.finder) {
+        discovery_close(M.finder);
+        M.finder = NULL;
+    }
     audio_play(SND_MENU_OUT);
     M.cursor.visible = false;
     M.next_page = page;
@@ -297,6 +368,40 @@ static void draw_values(void)
         for (int a = 0; a < ACT_COUNT; a++) text(190, 60 + a * 30, key_name(g_settings.keys[p][a]));
         break;
     }
+    case PAGE_MULTI: {
+        const Settings *st = &g_settings;
+        framebox_clear(&M.box, 220, 120, 385, 255);
+        text(220, 120, MODE_NAMES[st->net_mode]);
+        text(220, 150, st->net_game_name);
+        text(220, 180, st->net_local_players == 2 ? "2" : "1");
+        text(220, 210, st->names[0]);
+        text(220, 240, st->names[1]);
+        framebox_clear(&M.box, 270, 270, 385, 285);
+        if (M.chosen_level[0]) text(270, 270, "*");
+        break;
+    }
+    case PAGE_NET_SETTINGS: {
+        const Settings *st = &g_settings;
+        framebox_clear(&M.box, 280, 60, 530, 105);
+        text(280, 60, st->net_address[0] ? st->net_address : "SEARCH GAMES");
+        text(280, 90, M.port_text);
+        framebox_clear(&M.box, 330, 120, 410, 165);
+        text(330, 120, st->net_bugs ? "YES" : "NO");
+        snprintf(buf, sizeof buf, "%d mins", st->net_dm_minutes);
+        text(330, 150, buf);
+        break;
+    }
+    case PAGE_GAMES: {
+        framebox_clear(&M.box, 25, 25, 245, 475);
+        int first = M.cursor.visible && M.cursor.index > 14 ? M.cursor.index - 14 : 0;
+        for (int row = 0; row < 15 && first + row < M.found_count; row++) {
+            const char *name = M.found[first + row].info.name;
+            if (strlen(name) < 18) snprintf(buf, sizeof buf, "%s", name);
+            else snprintf(buf, sizeof buf, "%.15s..", name);
+            text(70, 30 + row * 30, buf);
+        }
+        break;
+    }
     case PAGE_CUSTOM: {
         framebox_clear(&M.box, 25, 25, 245, 475);
         int first = M.cursor.visible && M.cursor.index > 14 ? M.cursor.index - 14 : 0;
@@ -328,14 +433,41 @@ static void show_error(const char *l1, const char *l2, const char *l3)
     M.error_open = true;
 }
 
-static char *edited_name(void)
+void menu_show_error(const char *l1, const char *l2, const char *l3) { show_error(l1, l2, l3); }
+
+/* A text field the cursor is on: where it is drawn (box x), its buffer and its length. */
+typedef struct Field {
+    char *text;
+    size_t max; /* characters */
+    int x;
+    bool digits;
+} Field;
+
+static bool edited_field(Field *f)
 {
-    if (M.page == PAGE_NEW_GAME && (M.cursor.index == 1 || M.cursor.index == 2)) return g_settings.names[M.cursor.index - 1];
-    return NULL;
+    int i = M.cursor.index;
+    Settings *st = &g_settings;
+    *f = (Field){ NULL, NAME_MAX_LEN, 220, false };
+    if (M.page == PAGE_NEW_GAME && (i == 1 || i == 2)) f->text = st->names[i - 1];
+    else if (M.page == PAGE_MULTI && i == 3) f->text = st->net_game_name;
+    else if (M.page == PAGE_MULTI && (i == 5 || i == 6)) f->text = st->names[i - 5];
+    else if (M.page == PAGE_NET_SETTINGS && i == 0) *f = (Field){ st->net_address, 25, 280, false };
+    else if (M.page == PAGE_NET_SETTINGS && i == 1) *f = (Field){ M.port_text, 5, 280, true };
+    return f->text != NULL;
 }
 
-/* 0x4109f0 / 0x410950: move the cursor behind the name being edited. */
-static void cursor_after_name(const char *name) { M.cursor.target_x = 280 + (int)strlen(name) * 10; }
+/* 0x4109f0 / 0x410950: move the cursor behind the text being edited. */
+static void cursor_after(const Field *f) { M.cursor.target_x = BOX_X + f->x + 10 + (int)strlen(f->text) * 10; }
+
+/* Leaving a text field. */
+static void field_done(void)
+{
+    if (M.page == PAGE_NET_SETTINGS && M.cursor.index == 1) {
+        int port = SDL_atoi(M.port_text);
+        if (port >= 1 && port <= 65535) g_settings.net_port = port;
+        snprintf(M.port_text, sizeof M.port_text, "%d", g_settings.net_port);
+    }
+}
 
 static void apply_volumes(void)
 {
@@ -346,8 +478,22 @@ static void apply_volumes(void)
 /* Menu_ChangeValue 0x40fc60 */
 static void change_value(int dir)
 {
-    if (M.page != PAGE_OPTIONS) return;
     Settings *s = &g_settings;
+    if (M.page == PAGE_MULTI) { /* 0x40fc60, page 6 */
+        if (M.cursor.index == 2) s->net_mode = (s->net_mode + 3 + dir) % 3;
+        if (M.cursor.index == 4) s->net_local_players = s->net_local_players == 1 ? 2 : 1;
+        return;
+    }
+    if (M.page == PAGE_NET_SETTINGS) { /* page 5 */
+        if (M.cursor.index == 2) s->net_bugs = !s->net_bugs;
+        if (M.cursor.index == 3) {
+            s->net_dm_minutes += 2 * dir;
+            if (s->net_dm_minutes < 2) s->net_dm_minutes = 30;
+            if (s->net_dm_minutes > 30) s->net_dm_minutes = 2;
+        }
+        return;
+    }
+    if (M.page != PAGE_OPTIONS) return;
     switch (M.cursor.index) {
     case 0:
         s->filter = (video_get_filter() + FILTER_COUNT + dir) % FILTER_COUNT;
@@ -372,12 +518,29 @@ static void select_item(void)
 {
     Cursor *c = &M.cursor;
     audio_play(SND_MENU_CHOOSE);
+    Field f;
+    if (edited_field(&f)) { /* Enter starts and ends editing */
+        if (M.mode != MODE_EDIT) {
+            cursor_after(&f);
+            M.mode = MODE_EDIT;
+            input_text_mode(true);
+        } else {
+            field_done();
+            c->target_x = 80;
+            M.mode = MODE_IDLE;
+            input_text_mode(false);
+        }
+        return;
+    }
     switch (M.page) {
     case PAGE_MAIN:
         switch (c->index) {
         case 0: M.players = 1, go_page(PAGE_NEW_GAME); break;
         case 1: M.players = 2, go_page(PAGE_NEW_GAME); break;
-        case 2: show_error("Network games are not", "available in this version", ""); break;
+        case 2:
+            M.chosen_level[0] = 0;
+            go_page(PAGE_MULTI);
+            break;
         case 3: M.top_ten = -1, go_page(PAGE_BEST); break;
         case 4: go_page(PAGE_OPTIONS); break;
         case 5: go_page(PAGE_CREDITS); break;
@@ -389,21 +552,46 @@ static void select_item(void)
             if (!g_settings.names[0][0] || (M.players == 2 && !g_settings.names[1][0]))
                 show_error("Player must have a name", "", "");
             else
-                M.start = true;
-        } else if (c->index == 1 || c->index == 2) {
-            if (M.mode != MODE_EDIT) {
-                cursor_after_name(g_settings.names[c->index - 1]);
-                M.mode = MODE_EDIT;
-                input_text_mode(true);
-            } else {
-                c->target_x = 80;
-                M.mode = MODE_IDLE;
-                input_text_mode(false);
-            }
+                M.kind = MENU_LOCAL, M.start = true;
         } else if (c->index == 3) {
+            M.level_for_net = false;
             go_page(PAGE_CUSTOM);
-            M.back_page = PAGE_NEW_GAME;
         }
+        break;
+    case PAGE_MULTI: {
+        const Settings *st = &g_settings;
+        if (c->index == 0) { /* CREATE NEW GAME */
+            if (!st->net_game_name[0]) show_error("New Game must have a name", "", "");
+            else if (!st->names[0][0] || (st->net_local_players == 2 && !st->names[1][0]))
+                show_error("Player must have a name", "", "");
+            else M.kind = MENU_HOST, M.start = true;
+        } else if (c->index == 1) { /* JOIN EXISTING GAME */
+            if (!st->names[0][0] || (st->net_local_players == 2 && !st->names[1][0]))
+                show_error("Player must have a name", "", "");
+            else if (!st->net_address[0]) go_page(PAGE_GAMES);
+            else if (!net_parse_address(st->net_address, M.join_address, sizeof M.join_address, &M.join_port,
+                                        (uint16_t)st->net_port))
+                show_error("Can't make connection", "Check your network settings", "");
+            else M.kind = MENU_JOIN, M.start = true;
+        } else if (c->index == 2 || c->index == 4) {
+            change_value(1);
+        } else if (c->index == 7) {
+            M.level_for_net = true;
+            go_page(PAGE_CUSTOM);
+        } else if (c->index == 8) {
+            go_page(PAGE_NET_SETTINGS);
+        }
+        break;
+    }
+    case PAGE_NET_SETTINGS:
+        if (c->index >= 2) change_value(1);
+        break;
+    case PAGE_GAMES:
+        if (c->index < 0 || c->index >= M.found_count) break;
+        snprintf(M.join_address, sizeof M.join_address, "%s", M.found[c->index].address);
+        M.join_port = M.found[c->index].info.port;
+        M.kind = MENU_JOIN;
+        M.start = true;
         break;
     case PAGE_OPTIONS:
         if (c->index == 3) go_page(PAGE_KEYS1);
@@ -418,7 +606,8 @@ static void select_item(void)
     case PAGE_CUSTOM:
         if (c->index < 0 || c->index >= M.level_count) break;
         snprintf(M.chosen_level, sizeof M.chosen_level, "%s", M.levels[c->index].path);
-        M.start = true;
+        if (M.level_for_net) go_page(PAGE_MULTI); /* hosted with CREATE NEW GAME */
+        else M.kind = MENU_LOCAL, M.start = true;
         break;
     case PAGE_BEST: go_page(M.back_page); break;
     default: break;
@@ -432,7 +621,7 @@ static void custom_up(void)
     cursor_up(c);
     if (c->target_y < c->top) c->target_y = c->top, c->index = 0;
     if (c->index > 13) c->target_y += 30;
-    load_preview(c->index);
+    if (M.page == PAGE_CUSTOM) load_preview(c->index);
 }
 
 static void custom_down(void)
@@ -444,7 +633,7 @@ static void custom_down(void)
         c->index = c->count;
     }
     if (c->index > 14) c->target_y -= 30;
-    load_preview(c->index);
+    if (M.page == PAGE_CUSTOM) load_preview(c->index);
 }
 
 /* Menu_HandleKey 0x40f940, the WM_CHAR handler 0x410830 and Menu_EditName 0x40fb90 */
@@ -474,14 +663,16 @@ static void handle_keys(void)
         return;
     }
 
-    char *name = M.mode == MODE_EDIT ? edited_name() : NULL;
-    if (name) {
+    Field f;
+    if (M.mode == MODE_EDIT && edited_field(&f)) {
         for (const char *t = input_text(); *t; t++) {
-            size_t n = strlen(name);
-            if ((unsigned char)*t >= 32 && (unsigned char)*t < 127 && n < NAME_MAX_LEN) name[n] = *t, name[n + 1] = 0;
+            size_t n = strlen(f.text);
+            unsigned char ch = (unsigned char)*t;
+            bool ok = f.digits ? ch >= '0' && ch <= '9' : ch >= 32 && ch < 127;
+            if (ok && n < f.max) f.text[n] = *t, f.text[n + 1] = 0;
         }
-        if (key_repeated(SDL_SCANCODE_BACKSPACE) && name[0]) name[strlen(name) - 1] = 0;
-        cursor_after_name(name);
+        if (key_repeated(SDL_SCANCODE_BACKSPACE) && f.text[0]) f.text[strlen(f.text) - 1] = 0;
+        cursor_after(&f);
     }
 
     if (key_pressed(SDL_SCANCODE_RETURN) || key_pressed(SDL_SCANCODE_KP_ENTER)) {
@@ -495,20 +686,25 @@ static void handle_keys(void)
             credits_stop();
             audio_music_play(MUSIC_TITLE);
         }
-        if (M.page == PAGE_OPTIONS || M.page == PAGE_KEYS1 || M.page == PAGE_KEYS2) settings_save();
-        if (M.mode == MODE_EDIT) M.cursor.target_x = 80;
+        if (M.page == PAGE_OPTIONS || M.page == PAGE_KEYS1 || M.page == PAGE_KEYS2 || M.page == PAGE_MULTI ||
+            M.page == PAGE_NET_SETTINGS)
+            settings_save();
+        if (M.mode == MODE_EDIT) {
+            field_done();
+            M.cursor.target_x = 80;
+        }
         go_page(M.back_page);
         return;
     }
     if (M.mode == MODE_EDIT || M.cursor.count < 0) return;
     if (key_repeated(SDL_SCANCODE_UP)) {
         audio_play(SND_MENU_MOVE);
-        if (M.page == PAGE_CUSTOM) custom_up();
+        if (M.page == PAGE_CUSTOM || M.page == PAGE_GAMES) custom_up();
         else cursor_up(&M.cursor);
     }
     if (key_repeated(SDL_SCANCODE_DOWN)) {
         audio_play(SND_MENU_MOVE);
-        if (M.page == PAGE_CUSTOM) custom_down();
+        if (M.page == PAGE_CUSTOM || M.page == PAGE_GAMES) custom_down();
         else cursor_down(&M.cursor);
     }
 }
@@ -544,8 +740,62 @@ void menu_close(void)
     if (M.error_open) framebox_free(&M.error);
     image_free(&M.tiles);
     free(M.levels);
+    discovery_close(M.finder);
     input_text_mode(false);
     memset(&M, 0, sizeof M);
+}
+
+/* The query goes to the LAN and to this computer, so a game here answers twice: once from a
+ * LAN address and once from 127.0.0.1. */
+static bool same_game(const FoundServer *a, const FoundServer *b)
+{
+    if (a->info.port != b->info.port) return false;
+    if (strcmp(a->address, b->address) == 0) return true;
+    bool loop = strncmp(a->address, "127.", 4) == 0 || strncmp(b->address, "127.", 4) == 0;
+    return loop && strcmp(a->info.name, b->info.name) == 0;
+}
+
+/* The games page: ask the LAN every few seconds, list the games of the chosen type, and show
+ * the one under the cursor. */
+static void poll_games(void)
+{
+    uint64_t now = SDL_GetTicks();
+    if (M.finder && (M.last_query == 0 || now - M.last_query >= QUERY_MS)) {
+        discovery_query(M.finder);
+        M.last_query = now;
+    }
+    FoundServer fs;
+    while (M.finder && discovery_found(M.finder, &fs)) {
+        if (fs.info.mode != g_settings.net_mode) continue;
+        int i = 0;
+        while (i < M.found_count && !same_game(&M.found[i], &fs)) i++;
+        if (i == M.found_count) {
+            if (M.found_count == MAX_FOUND) continue;
+            M.found_count++;
+        }
+        M.found[i] = fs; /* new, or fresh player count and level */
+    }
+    Cursor *c = &M.cursor;
+    c->count = M.found_count - 1;
+    if (M.mode == MODE_IDLE && c->count >= 0 && !c->visible) {
+        c->visible = true;
+        c->index = 0;
+        c->target_y = c->top;
+        c->y = (float)c->top;
+    }
+    if (c->index < 0 || c->index >= M.found_count) return;
+    const FoundServer *f = &M.found[c->index];
+    char buf[64];
+    int x = UI_X0 + 350, y = 200;
+    font_draw(&g_font, x, y, f->info.name, true);
+    snprintf(buf, sizeof buf, "PLAYERS: %d/%d", f->info.players, f->info.max_players);
+    font_draw(&g_font, x, y + 20, buf, true);
+    if (f->info.level[0]) {
+        snprintf(buf, sizeof buf, "LEVEL: %s", f->info.level);
+        font_draw(&g_font, x, y + 40, buf, true);
+    }
+    snprintf(buf, sizeof buf, "%s:%u", f->address, f->info.port);
+    font_draw(&g_font, x, y + 60, buf, true);
 }
 
 /* Menu_Run 0x40e670 */
@@ -585,13 +835,18 @@ MenuResult menu_frame(float dt, MenuChoice *choice)
     default: break;
     }
     if (M.page == PAGE_CUSTOM && M.mode != MODE_SLIDE_OUT && M.mode != MODE_SLIDE_IN) draw_preview(UI_X0 + 450, 200);
+    if (M.page == PAGE_GAMES && M.mode != MODE_SLIDE_OUT) poll_games();
     if (M.mode != MODE_CREDITS) cursor_update(&M.cursor, dt);
     if (M.error_open) framebox_draw(&M.error, UI_X0 + 200, 200, 255);
 
     if (M.quit) return MENU_QUIT;
     if (M.start) {
-        choice->players = M.players;
+        choice->kind = M.kind;
+        choice->players = M.kind == MENU_LOCAL ? M.players : g_settings.net_local_players;
         snprintf(choice->custom_level, sizeof choice->custom_level, "%s", M.chosen_level);
+        snprintf(choice->address, sizeof choice->address, "%s", M.join_address);
+        choice->port = M.kind == MENU_JOIN ? M.join_port : (uint16_t)g_settings.net_port;
+        settings_save();
         return MENU_START_GAME;
     }
     return MENU_RUNNING;

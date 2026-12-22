@@ -45,6 +45,12 @@ static inline void w_u32(Writer *w, uint32_t v)
     w_bytes(w, b, 4);
 }
 static inline void w_i16(Writer *w, int16_t v) { w_u16(w, (uint16_t)v); }
+static inline void w_f32(Writer *w, float v)
+{
+    uint32_t u;
+    memcpy(&u, &v, 4);
+    w_u32(w, u);
+}
 static inline void w_i32(Writer *w, int32_t v) { w_u32(w, (uint32_t)v); }
 /* Strings: u8 length, then the bytes (no terminator), at most max - 1 bytes. */
 static inline void w_str(Writer *w, const char *s, size_t max)
@@ -86,6 +92,18 @@ static inline uint32_t r_u32(Reader *r)
     return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
 }
 static inline int16_t r_i16(Reader *r) { return (int16_t)r_u16(r); }
+/* Finite floats within +-limit only. */
+static inline float r_f32(Reader *r, float limit)
+{
+    uint32_t u = r_u32(r);
+    float v;
+    memcpy(&v, &u, 4);
+    if (!(v >= -limit && v <= limit)) {
+        r->error = true;
+        v = 0;
+    }
+    return v;
+}
 static inline int32_t r_i32(Reader *r) { return (int32_t)r_u32(r); }
 static inline void r_str(Reader *r, char *out, size_t max)
 {

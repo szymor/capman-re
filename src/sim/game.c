@@ -237,6 +237,9 @@ static void eat_capsule(Game *g, int px, int py)
     g->capsules--;
     pixel_to_cell(px, py, &cx, &cy);
     emit(g, EV_CAPSULE_EATEN, 0, cx, cy);
+    /* Level_EatCapsule 0x40c9e0 resets the new-bug count, but only inside its blood branch
+     * (the jump at 0x40caa8 skips it with blood off) */
+    if (g->opt.blood && is_coop(g)) g->timer_secs = 0;
 }
 
 /* Level_PlaceMine 0x40cc60 */
@@ -642,7 +645,7 @@ static void player_handle_keys(Game *g, Player *p, int idx, uint8_t in)
 }
 
 /* Player_HandleMove 0x414820: turn into the wished direction when there is room. */
-static void player_handle_move(Game *g, Player *p)
+static void player_handle_move(const Game *g, Player *p)
 {
     Sprite *s = &p->spr;
     int w = p->wish_dir;
@@ -695,7 +698,7 @@ static void player_handle_move(Game *g, Player *p)
 }
 
 /* Player_AlignToGrid? 0x414e80: keep the player in its corridor and stop it at walls. */
-static void player_align(Game *g, Player *p)
+static void player_align(const Game *g, Player *p)
 {
     Sprite *s = &p->spr;
     double x = s->x, y = s->y;
@@ -909,6 +912,73 @@ static void player_update(Game *g, int idx, uint8_t in)
         sprite_set_anim(s, s->dir / 8);
         p->hurt = false;
     }
+}
+
+/* ---- prediction (client side; not in the original) --------------------------------------- */
+
+void game_player_motion(const Game *g, int idx, PlayerMotion *m)
+{
+    const Player *p = &g->players[idx];
+    m->spr = p->spr;
+    m->wish_dir = p->wish_dir;
+    m->base_speed = p->base_speed;
+    m->dying = p->dying;
+    m->hurt = p->hurt;
+    m->blinking = p->blinking;
+}
+
+void game_setup_walls(Game *g, const uint8_t tiles[LEVEL_H][LEVEL_MAX_W], int w, int h)
+{
+    memcpy(g->tiles, tiles, sizeof g->tiles);
+    g->level.w = w;
+    g->level.h = h;
+    g->bounds.left = SIM_ORIGIN_X + 5;
+    g->bounds.top = SIM_ORIGIN_Y + 5;
+    g->bounds.right = SIM_ORIGIN_X + w * TILE_SIZE - 5;
+    g->bounds.bottom = SIM_ORIGIN_Y + h * TILE_SIZE - 5;
+}
+
+/* player_update without firing, dying, pickups, hits and capsules. */
+void game_predict_move(const Game *g, PlayerMotion *m, uint8_t in)
+{
+    Player p = { 0 };
+    p.present = true;
+    p.spr = m->spr;
+    p.wish_dir = m->wish_dir;
+    p.base_speed = m->base_speed;
+    p.dying = m->dying;
+    p.hurt = m->hurt;
+    p.blinking = m->blinking;
+    Sprite *s = &p.spr;
+    sprite_update(s, SIM_DT, &g->bounds);
+    if (!p.dying) {
+        if (p.blinking) {
+            s->visible = !s->visible;
+            if (s->dir != 1) {
+                s->visible = true;
+                p.blinking = false;
+            }
+        }
+        if (in & IN_UP) p.wish_dir = 0;
+        if (in & IN_RIGHT) p.wish_dir = 8;
+        if (in & IN_DOWN) p.wish_dir = 16;
+        if (in & IN_LEFT) p.wish_dir = 24;
+        player_handle_move(g, &p);
+        player_align(g, &p);
+        if (p.hurt) {
+            int hurt_anim = s->dir == 0 ? 4 : s->dir == 8 ? 5 : s->dir == 16 ? 6 : s->dir == 24 ? 7 : -1;
+            if (hurt_anim >= 0 && s->anim != hurt_anim) sprite_set_anim(s, hurt_anim);
+            if (s->finished) {
+                sprite_set_anim(s, s->dir / 8);
+                p.hurt = false;
+            }
+        }
+    }
+    m->spr = p.spr;
+    m->wish_dir = p.wish_dir;
+    m->dying = p.dying;
+    m->hurt = p.hurt;
+    m->blinking = p.blinking;
 }
 
 /* ---- bug -------------------------------------------------------------------------------- */
@@ -1305,6 +1375,8 @@ void game_start_level(Game *g, const LevelData *lv)
     g->shaking = false;
     g->shake_frames = g->shake_x = g->shake_y = 0;
     g->capsules = 0;
+    g->timer_steps = 0;
+    g->timer_secs = 0;
     for (int y = 0; y < lv->h; y++)
         for (int x = 0; x < lv->w; x++) {
             uint8_t *t = &g->tiles[y][x];
@@ -1325,6 +1397,42 @@ void game_start_level(Game *g, const LevelData *lv)
 void game_begin(Game *g)
 {
     if (g->phase == PHASE_READY) g->phase = PHASE_PLAYING;
+    game_restart_timer(g);
+}
+
+void game_restart_timer(Game *g) { g->timer_steps = 0; }
+
+/* RecreateBugs? 0x40b4a0: one more bug of a random colour, up to 24. */
+static void recreate_bug(Game *g)
+{
+    if (g->bug_count > 23) return;
+    int type = RR(0, 2);
+    static const SoundId BORN[3] = { SND_YELLOWBUG_BORN, SND_REDBUG_BORN, SND_BLUEBUG_BORN };
+    sound(g, BORN[type]);
+    bug_init(g, &g->bugs[g->bug_count++], type);
+}
+
+/* The WM_TIMER branch of WndProc 0x408a80, every 5 s. */
+static void timer_tick(Game *g)
+{
+    if (g->opt.mode == MODE_DEATHMATCH) {
+        int limit = (g->opt.dm_minutes ? g->opt.dm_minutes : 4) * 60;
+        g->timer_secs += 5;
+        if (g->timer_secs == limit - 10) emit(g, EV_MESSAGE, MSG_NEW_LEVEL_10, 0, 0);
+        if (g->timer_secs == limit - 5) emit(g, EV_MESSAGE, MSG_NEW_LEVEL_5, 0, 0);
+        if (g->timer_secs >= limit) {
+            g->phase = PHASE_LEVEL_COMPLETE; /* Level_Complete 0x40a240 */
+            g->timer_secs = 0;
+        }
+    } else if (is_coop(g) && g->opt.bugs) {
+        g->timer_secs += 5;
+        if (g->timer_secs == 20) emit(g, EV_MESSAGE, MSG_NEW_BUG_10, 0, 0);
+        if (g->timer_secs == 25) emit(g, EV_MESSAGE, MSG_NEW_BUG_5, 0, 0);
+        if (g->timer_secs >= 30) {
+            recreate_bug(g);
+            g->timer_secs = 0;
+        }
+    }
 }
 
 /* Game_Frame 0x409a00 */
@@ -1351,6 +1459,12 @@ void game_step(Game *g, const uint8_t input[SIM_MAX_PLAYERS])
         if (g->bugs[i].present) bug_update(g, &g->bugs[i]);
     for (int i = 0; i < SIM_MAX_EFFECTS; i++)
         if (g->effects[i].present && !explosion_update(g, &g->effects[i])) g->effects[i].present = false;
-    if (g->capsules == 0 && g->opt.mode != MODE_DEATHMATCH && g->phase == PHASE_PLAYING)
+    if (g->capsules == 0 && g->opt.mode != MODE_DEATHMATCH && g->phase == PHASE_PLAYING) {
         g->phase = PHASE_LEVEL_COMPLETE;
+        g->timer_secs = 0; /* Level_Complete 0x40a240 */
+    }
+    if (g->phase == PHASE_PLAYING && ++g->timer_steps >= 5 * SIM_HZ) {
+        g->timer_steps = 0;
+        timer_tick(g);
+    }
 }

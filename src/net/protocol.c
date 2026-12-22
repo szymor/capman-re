@@ -2,18 +2,6 @@
 
 /* ---- views -------------------------------------------------------------------------- */
 
-/* Sprite ids: one range per kind of game object, in slot order. */
-enum {
-    ID_FUSE = 0,
-    ID_BLOOD = ID_FUSE + SIM_MAX_FUSES,
-    ID_PLAYER = ID_BLOOD + SIM_MAX_BLOOD,
-    ID_PLAYER_BULLET = ID_PLAYER + SIM_MAX_PLAYERS,
-    ID_BUG = ID_PLAYER_BULLET + SIM_MAX_PLAYERS * SIM_BULLETS,
-    ID_BUG_BULLET = ID_BUG + SIM_MAX_BUGS,
-    ID_EFFECT = ID_BUG_BULLET + SIM_MAX_BUGS * SIM_BULLETS,
-    ID_END = ID_EFFECT + SIM_MAX_EFFECTS * (1 + SIM_SMOKE),
-};
-_Static_assert(ID_END == VIEW_MAX_SPRITES, "sprite id ranges");
 
 void view_level_from_game(ViewLevel *vl, const Game *g, int level_no)
 {
@@ -29,7 +17,7 @@ void view_level_from_game(ViewLevel *vl, const Game *g, int level_no)
     memcpy(vl->bonus_spawn, g->level.bonus_spawn, sizeof vl->bonus_spawn);
 }
 
-static void add(View *v, int id, const Sprite *s, uint8_t flags)
+void view_add_sprite(View *v, int id, const Sprite *s, uint8_t flags)
 {
     if (!s->visible || !s->active || v->sprite_count >= VIEW_MAX_SPRITES) return;
     int sx, sy;
@@ -49,7 +37,7 @@ static void add(View *v, int id, const Sprite *s, uint8_t flags)
 static void add_weapon(View *v, int id, const Weapon *w)
 {
     for (int i = 0; i < SIM_BULLETS; i++)
-        if (w->bullets[i].active) add(v, id + i, &w->bullets[i], 0);
+        if (w->bullets[i].active) view_add_sprite(v, id + i, &w->bullets[i], 0);
 }
 
 /* The drawing order of Game_Frame 0x409a00 (fuses and blood are the original's projectiles). */
@@ -67,21 +55,22 @@ void view_from_game(View *v, const Game *g)
         o->health = p->health;
         o->lives = p->lives;
         o->score = p->score;
+        game_player_motion(g, i, &o->motion);
     }
     for (int i = 0; i < SIM_BONUS_SLOTS; i++) v->bonus[i] = g->bonus[i].type;
 
     v->sprite_count = 0;
     for (int i = 0; i < SIM_MAX_FUSES; i++)
-        if (g->fuses[i].present) add(v, ID_FUSE + i, &g->fuses[i].spr, 0);
+        if (g->fuses[i].present) view_add_sprite(v, ID_FUSE + i, &g->fuses[i].spr, 0);
     for (int i = 0; i < SIM_MAX_BLOOD; i++)
-        if (g->blood_alive[i]) add(v, ID_BLOOD + i, &g->blood[i], 0);
+        if (g->blood_alive[i]) view_add_sprite(v, ID_BLOOD + i, &g->blood[i], 0);
     for (int i = 0; i < SIM_MAX_PLAYERS; i++) {
         if (!g->players[i].present) continue;
-        add(v, ID_PLAYER + i, &g->players[i].spr, 0);
+        view_add_sprite(v, ID_PLAYER + i, &g->players[i].spr, 0);
         add_weapon(v, ID_PLAYER_BULLET + i * SIM_BULLETS, &g->players[i].weapon);
     }
     for (int i = 0; i < g->bug_count; i++) {
-        add(v, ID_BUG + i, &g->bugs[i].spr, 0);
+        view_add_sprite(v, ID_BUG + i, &g->bugs[i].spr, 0);
         if (g->bugs[i].armed) add_weapon(v, ID_BUG_BULLET + i * SIM_BULLETS, &g->bugs[i].weapon);
     }
     for (int i = 0; i < SIM_MAX_EFFECTS; i++) {
@@ -89,8 +78,8 @@ void view_from_game(View *v, const Game *g)
         if (!e->present) continue;
         int id = ID_EFFECT + i * (1 + SIM_SMOKE);
         for (int k = 0; k < SIM_SMOKE; k++)
-            if (e->smoke_alive[k]) add(v, id + 1 + k, &e->smoke[k], 0);
-        add(v, id, &e->bang, VS_HALF);
+            if (e->smoke_alive[k]) view_add_sprite(v, id + 1 + k, &e->smoke[k], 0);
+        view_add_sprite(v, id, &e->bang, VS_HALF);
     }
 }
 
@@ -114,13 +103,14 @@ size_t msg_hello(uint8_t *buf, size_t cap, int n, const char *const names[])
     return done(&w);
 }
 
-size_t msg_input(uint8_t *buf, size_t cap, uint32_t seq, int n, const uint8_t input[])
+size_t msg_input(uint8_t *buf, size_t cap, uint32_t seq, int n, int count, const uint8_t input[][NET_MAX_LOCAL])
 {
     Writer w = writer(buf, cap);
     w_u8(&w, C_INPUT);
     w_u32(&w, seq);
     w_u8(&w, (uint8_t)n);
-    w_bytes(&w, input, (size_t)n);
+    w_u8(&w, (uint8_t)count);
+    for (int i = 0; i < count; i++) w_bytes(&w, input[i], (size_t)n);
     return done(&w);
 }
 
@@ -165,6 +155,9 @@ size_t msg_roster(uint8_t *buf, size_t cap, const Roster *r)
         w_u8(&w, r->present[i]);
         w_str(&w, r->names[i], NET_NAME_MAX);
     }
+    w_u8(&w, r->host);
+    w_u8(&w, r->started);
+    w_u8(&w, r->mode);
     return done(&w);
 }
 
@@ -201,6 +194,58 @@ size_t msg_events(uint8_t *buf, size_t cap, bool replay, int n, const GameEvent 
     return done(&w);
 }
 
+enum { MF_VISIBLE = 1, MF_ACTIVE = 2, MF_FINISHED = 4, MF_DYING = 8, MF_HURT = 16, MF_BLINKING = 32 };
+
+static void write_motion(Writer *w, const PlayerMotion *m)
+{
+    const Sprite *s = &m->spr;
+    w_f32(w, s->x);
+    w_f32(w, s->y);
+    w_f32(w, s->speed);
+    w_f32(w, s->anim_time);
+    w_f32(w, m->base_speed);
+    w_u8(w, (uint8_t)s->dir);
+    w_u8(w, s->anim);
+    w_u8(w, s->frame);
+    w_u8(w, m->wish_dir);
+    w_u8(w, (uint8_t)((s->visible ? MF_VISIBLE : 0) | (s->active ? MF_ACTIVE : 0) | (s->finished ? MF_FINISHED : 0) |
+                      (m->dying ? MF_DYING : 0) | (m->hurt ? MF_HURT : 0) | (m->blinking ? MF_BLINKING : 0)));
+    w_u8(w, s->kind);
+    w_u8(w, s->sheet);
+    w_u8(w, s->w);
+    w_u8(w, s->h);
+    w_i16(w, s->src_dy);
+}
+
+static bool read_motion(Reader *r, PlayerMotion *m)
+{
+    memset(m, 0, sizeof *m);
+    Sprite *s = &m->spr;
+    s->x = r_f32(r, 30000);
+    s->y = r_f32(r, 30000);
+    s->speed = r_f32(r, 10000);
+    s->anim_time = r_f32(r, 1000);
+    m->base_speed = r_f32(r, 10000);
+    s->dir = r_u8(r);
+    s->anim = r_u8(r);
+    s->frame = r_u8(r);
+    m->wish_dir = r_u8(r);
+    uint8_t f = r_u8(r);
+    s->visible = f & MF_VISIBLE;
+    s->active = f & MF_ACTIVE;
+    s->finished = f & MF_FINISHED;
+    m->dying = f & MF_DYING;
+    m->hurt = f & MF_HURT;
+    m->blinking = f & MF_BLINKING;
+    s->kind = r_u8(r);
+    s->sheet = r_u8(r);
+    s->w = r_u8(r);
+    s->h = r_u8(r);
+    s->src_dy = r_i16(r);
+    s->vx = s->vy = 0;
+    return s->dir < 32 && m->wish_dir < 32 && s->anim < SPRITE_ANIMS && s->kind < SK_COUNT && s->sheet < SHEET_COUNT;
+}
+
 size_t msg_snapshot(uint8_t *buf, size_t cap, const View *v)
 {
     Writer w = writer(buf, cap);
@@ -220,6 +265,7 @@ size_t msg_snapshot(uint8_t *buf, size_t cap, const View *v)
         w_i16(&w, p->health);
         w_i16(&w, p->lives);
         w_i32(&w, p->score);
+        write_motion(&w, &p->motion);
     }
     w_bytes(&w, v->bonus, SIM_BONUS_SLOTS);
     w_u16(&w, v->sprite_count);
@@ -251,12 +297,13 @@ bool read_hello(Reader *r, int *version, int *n, char names[][NET_NAME_MAX])
     return ok(r);
 }
 
-bool read_input(Reader *r, uint32_t *seq, int *n, uint8_t input[NET_MAX_LOCAL])
+bool read_input(Reader *r, uint32_t *seq, int *n, int *count, uint8_t input[NET_INPUT_MAX][NET_MAX_LOCAL])
 {
     *seq = r_u32(r);
     *n = r_u8(r);
-    if (*n > NET_MAX_LOCAL) return false;
-    r_bytes(r, input, (size_t)*n);
+    *count = r_u8(r);
+    if (*n < 1 || *n > NET_MAX_LOCAL || *count < 1 || *count > NET_INPUT_MAX) return false;
+    for (int i = 0; i < *count; i++) r_bytes(r, input[i], (size_t)*n);
     return ok(r);
 }
 
@@ -289,7 +336,10 @@ bool read_roster(Reader *r, Roster *out)
         out->present[i] = r_u8(r) != 0;
         r_str(r, out->names[i], NET_NAME_MAX);
     }
-    return ok(r);
+    out->host = r_u8(r);
+    out->started = r_u8(r) != 0;
+    out->mode = r_u8(r);
+    return ok(r) && (out->host < SIM_MAX_PLAYERS || out->host == NOBODY_SLOT) && out->mode <= MODE_EATMATCH;
 }
 
 bool read_level(Reader *r, ViewLevel *vl)
@@ -346,6 +396,7 @@ bool read_snapshot(Reader *r, View *v)
         p->health = r_i16(r);
         p->lives = r_i16(r);
         p->score = r_i32(r);
+        if (!read_motion(r, &p->motion)) return false;
         if (p->weapon > WEAPON_CHAINGUN || p->special > BONUS_SPEED) return false;
     }
     r_bytes(r, v->bonus, SIM_BONUS_SLOTS);

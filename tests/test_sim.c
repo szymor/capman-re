@@ -72,7 +72,7 @@ static void check_invariants(const Game *g, const char *where)
 static RunResult run(const LevelData *lv, GameMode mode, uint32_t seed, int steps, const char *name)
 {
     Game *g = malloc(sizeof *g);
-    GameOptions opt = { mode, true, true };
+    GameOptions opt = { mode, true, true, 4 };
     game_init(g, &opt, seed);
     for (int i = 0; i < SIM_MAX_PLAYERS; i++) game_add_player(g, i);
     game_start_level(g, lv);

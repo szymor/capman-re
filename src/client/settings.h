@@ -1,7 +1,7 @@
 /* Player settings and best scores, kept in a text file in the user's preferences directory
  * (SDL_GetPrefPath), one "key = value" per line. The defaults are those of the original's
- * settings.dat; what the original stored there for DirectPlay is gone, and the colour depth
- * option became the scaling filter. */
+ * settings.dat; the DirectPlay connection settings became an address and a port, and the
+ * colour depth option became the scaling filter. */
 #ifndef CAPMAN_CLIENT_SETTINGS_H
 #define CAPMAN_CLIENT_SETTINGS_H
 
@@ -14,6 +14,7 @@ enum { ACT_UP, ACT_DOWN, ACT_LEFT, ACT_RIGHT, ACT_FIRE, ACT_SPECIAL, ACT_COUNT }
 #define NAME_MAX_LEN 14 /* characters, as the menu allows */
 #define BEST_SCORES  10
 #define VOLUME_STEP  4
+#define ADDRESS_MAX  64
 
 typedef struct BestScore {
     char name[NAME_MAX_LEN + 1];
@@ -29,6 +30,14 @@ typedef struct Settings {
     int filter;
     bool fullscreen;
     BestScore best[BEST_SCORES];
+    /* multiplayer (the original's network settings, 0x429c2c..0x429c7f) */
+    int net_mode;                  /* GameMode: MODE_DEATHMATCH (the original's default), ... */
+    int net_local_players;         /* 1 or 2 */
+    char net_game_name[NAME_MAX_LEN + 1];
+    char net_address[ADDRESS_MAX]; /* host[:port] to join; empty: search the LAN */
+    int net_port;                  /* port of a game we create */
+    bool net_bugs;                 /* BUGS IN MULTIPLAYER GAME, default no */
+    int net_dm_minutes;            /* DEATHMATCH NEW LEVEL IN, 2..30, default 4 */
 } Settings;
 
 extern Settings g_settings;

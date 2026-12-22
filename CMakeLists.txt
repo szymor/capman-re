@@ -20,6 +20,7 @@ endif()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3>=3.4)
 pkg_check_modules(SDL3_MIXER REQUIRED IMPORTED_TARGET sdl3-mixer>=3.2)
+pkg_check_modules(ENET REQUIRED IMPORTED_TARGET libenet>=1.3)
 
 # Game logic: pure C, no SDL, shared by the client and the server.
 add_library(capman_sim STATIC
@@ -34,15 +35,21 @@ add_library(capman_net STATIC
     src/net/protocol.c
     src/net/loopback.c
     src/net/client.c
+    src/net/enet_host.c
+    src/net/discovery.c
 )
-target_link_libraries(capman_net PUBLIC capman_sim)
+target_link_libraries(capman_net PUBLIC capman_sim PkgConfig::ENET)
 
-# The game server (embedded in the client; headless binary in phase 6).
+# The game server: embedded in the client, and the headless capman-server.
 find_package(Threads REQUIRED)
 add_library(capman_server STATIC
     src/server/server.c
 )
 target_link_libraries(capman_server PUBLIC capman_net Threads::Threads)
+
+add_executable(capman-server src/server/main.c)
+target_link_libraries(capman-server PRIVATE capman_server)
+target_compile_definitions(capman-server PRIVATE CAPMAN_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
 
 # SDL3 client.
 add_executable(capman

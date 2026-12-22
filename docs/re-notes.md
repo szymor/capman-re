@@ -242,13 +242,29 @@ Picking up anything in 4..9 except health replaces the previous special (seconda
 
 ## Front end (phase 5)
 
-- **Menu** (`Menu_BuildPage` 0x40d740, `Menu_Run` 0x40e670, `Menu_HandleKey` 0x40f940, `Menu_Select` 0x40ff00, `Menu_ChangeValue` 0x40fc60, `Menu_EditName` 0x40fb90, WM_CHAR 0x410950): each page is a blue wall frame filled with (0,0,8), drawn at 50 % at (50, y). Changing page plays the menu-out sound, slides the frame down at 2500 px/s until it is off screen, builds the new page, plays menu-in and slides it up to y 150 (custom levels: 50). Items start at y 50 (main) or 60, 30 px apart, text at x 70; the cursor is a walking player of a random colour that eases to its target. Pages: 0 main, 1 new game, 2 options, 3/4 player keys, 5–9 DirectPlay (not ported), 10 credits, 11 custom levels, 12 best scores. Names: up to 14 characters ≥ 32; Enter toggles editing and the cursor moves behind the name. Volumes step by 4 (0..100, "NO SOUND"/"NO MUSIC" at 0).
+- **Menu** (`Menu_BuildPage` 0x40d740, `Menu_Run` 0x40e670, `Menu_HandleKey` 0x40f940, `Menu_Select` 0x40ff00, `Menu_ChangeValue` 0x40fc60, `Menu_EditName` 0x40fb90, WM_CHAR 0x410950): each page is a blue wall frame filled with (0,0,8), drawn at 50 % at (50, y). Changing page plays the menu-out sound, slides the frame down at 2500 px/s until it is off screen, builds the new page, plays menu-in and slides it up to y 150 (custom levels: 50). Items start at y 50 (main) or 60, 30 px apart, text at x 70; the cursor is a walking player of a random colour that eases to its target. Pages: 0 main, 1 new game, 2 options, 3/4 player keys, 5–9 network (see below), 10 credits, 11 custom levels, 12 best scores. Names: up to 14 characters ≥ 32; Enter toggles editing and the cursor moves behind the name. Volumes step by 4 (0..100, "NO SOUND"/"NO MUSIC" at 0).
 - **Key names** for the controls page come from a table in the exe ("ARROW UP", "R CONTROL", "NUMPAD 7", …). Defaults: player 1 arrows, Right Ctrl fire, Right Alt special; player 2 D/C/X/V, Q fire, W special.
 - **Best scores** (`UpdateBestScores` 0x40ae40): ten rows of name, score, level; a score enters only if it beats a row (ties do not). Game over and the game-completed screen open the menu on the best-score page with "CONGRATULATIONS! A TOP TEN SCORE!" and the cursor on the new row.
 - **Panels** (`PauseMenu_ctor` 0x4132c0, `PauseMenu_Frame` 0x413960): 350×170 (network quit question 350×100), random wall colour, slide up from the bottom and down when closed. Opening one stops the fuse sound; get ready starts the game music.
 - **Error screen** (`ErrorScreen_ctor` 0x4071f0): 400×200 red frame, three centred lines, "ERROR !" and "PRESS ENTER TO CONTINUE".
 - **Intro** (0x408370), **credits** (0x403870) and the **game-completed screen** (`Completro`): timings, positions and texts as in `intro.c` and `credits.c`; the texts are copied from the exe.
 - **Game state Esc:** in game Esc opens the pause panel (network games: the quit question); in the credits it returns to the menu.
+
+## Network game (phase 6)
+
+- **Menu pages** (DirectPlay in the original):
+  - 6 MULTIPLAYER GAME (400×380): CREATE NEW GAME, JOIN EXISTING GAME, GAMETYPE (DEATHMATCH/EATMATCH), GAME NAME, LOCAL PLAYERS (1/2), PLAYER 1 NAME, PLAYER 2 NAME, CHOOSE CUSTOM LEVEL and NETWORK SETTINGS/OPTIONS, at y 60..300. Values are at x 220. The port adds COOPERATIVE as a game type.
+  - 5 NETWORK SETTINGS (550×320): CONNECTION TYPE, IP ADDRESS / DOMAIN (an empty address shows "SEARCH GAMES"), CURRENT MODEM, DIAL NUMBER, COM PORT NUMBER, BUGS IN MULTIPLAYER GAME, and DEATHMATCH NEW LEVEL IN ("%d mins", 2..30 in steps of 2, wrapping, default 4). The port keeps the address, bugs and minutes rows, adds a port row, and drops the modem rows.
+  - 8 session list (270×500, like the custom level list): "DEATHMATCH GAMES:" or "EATMATCH GAMES:". The original enumerated sessions every 3 s.
+  - 9 CURRENT PLAYERS: (340×240, `Menu_DrawWaitStart` 0x40f580). Names are at x 70 from y 60, 20 px apart. At y 200 it shows "PRESS ENTER TO START GAME" for the host or "WAITING FOR GAME TO START.." for the others.
+- **Defaults** (`Settings_Defaults`): sound 100, music 20, blood on, deathmatch 4 min, bugs off, 1 local player.
+- **Summary panel** (level complete in a network game, panel type 0x13): "SUMMARY OF:", the level name, "WINNER: %s" and "LOSER: %s". `FormatSummary` 0x40acb0 sorts the present players by score (kills or capsules) in ascending order: the winner is the last and the loser the first, and on a tie the higher slot wins. The host sees "PRESS ENTER TO CONTINUE"; the others see "WAITING FOR NEW LEVEL.." and "PRESS ESC TO QUIT GAME".
+- **In game:** GET READY shows "LEVEL:" without a number, the host sees "GAME HOST" at (10,570), Esc opens the QUIT GAME ? Y/N panel instead of pausing, and network games do not enter the best scores.
+- **5 s timer** (WndProc `WM_TIMER`, re-armed when a panel closes and killed when one opens):
+  - Deathmatch, on the host: the counter adds 5 s. "NEW LEVEL..10 SECS" and "NEW LEVEL..5 SECS" are shown before the limit, and at the limit the level is complete.
+  - Co-op with bugs: "NEW BUG..10 SECS" at 20 s and "NEW BUG..5 SECS" at 25 s. At 30 s `RecreateBugs` adds a bug of a random type (with the born sound) if there are at most 23, and the counter restarts.
+  - The counter is reset when a level is complete, and when a capsule is eaten, but only with blood on (the jump at 0x40caa8 skips the reset otherwise). The port keeps this quirk.
+- **Errors:** "Connection Failed !", "Can't join game", "Failed to make connection", "Can't make connection", "Check your network settings", "New Game must have a name"; "CONNECTING..." while joining.
 
 ## Open questions
 

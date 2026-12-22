@@ -9,10 +9,14 @@
  * - Deathmatch and eatmatch: random levels RandRange(1, last_level), no "get ready"; an
  *   eatmatch level ends when every capsule is eaten and a confirm moves on.
  * - A custom level is played again and again, in every mode (level number 0).
- * The game starts when the first client joins and stops when the last one leaves. */
+ * - The first client to join is the host: only the host's confirms count. With a lobby the game
+ *   waits for the host's C_START; without one it starts when the first client joins.
+ * - Deathmatch levels end after opt.dm_minutes.
+ * The game stops when the last client leaves (back to the lobby). */
 #ifndef CAPMAN_SERVER_SERVER_H
 #define CAPMAN_SERVER_SERVER_H
 
+#include "net/discovery.h"
 #include "net/transport.h"
 #include "sim/game.h"
 
@@ -25,12 +29,21 @@ typedef struct ServerConfig {
     int first_level, last_level;
     char custom_level[1024]; /* a level file played over and over instead, or empty */
     uint32_t seed;
+    char name[NET_SERVER_NAME_MAX]; /* shown in LAN discovery */
+    uint16_t port;                  /* game port, reported in LAN discovery */
+    bool discoverable;              /* answer LAN discovery queries */
+    bool log;                       /* report joins, leaves and levels on stdout */
+    bool lobby;                     /* wait for the host's C_START instead of starting at once */
 } ServerConfig;
 
 typedef struct Server Server;
 
+/* Fails only if memory runs out; a discovery port that cannot be opened is reported and
+ * skipped. */
 Server *server_create(const ServerConfig *cfg);
 void server_destroy(Server *s);
+/* Name, mode, players and level, as LAN discovery reports them. */
+void server_info(const Server *s, ServerInfo *info);
 /* Hosts the server accepts clients on; the server takes ownership. */
 bool server_add_host(Server *s, NetHost *h);
 /* Handle the network, run the steps due by now_ns (a monotonic clock) and send the results.

@@ -1,5 +1,5 @@
 /* Transport interface: carries packets between the server and its clients. Implementations:
- * the in-process loopback (net/loopback.h) and, from phase 6, ENet over UDP.
+ * the in-process loopback (net/loopback.h) and ENet over UDP (net/enet_host.h).
  *
  * A NetHost is one end. A server-side host has any number of peers; a client-side host has
  * one, the server, as peer 0. Packets are delivered whole; reliable ones in order. */
@@ -27,6 +27,7 @@ typedef struct NetHostOps {
     bool (*send)(NetHost *h, int peer, bool reliable, const void *data, size_t len);
     void (*disconnect)(NetHost *h, int peer);
     void (*destroy)(NetHost *h);
+    void (*flush)(NetHost *h); /* send what is queued now; NULL if sends go out at once */
 } NetHostOps;
 
 struct NetHost {
@@ -39,6 +40,10 @@ static inline bool net_send(NetHost *h, int peer, bool reliable, const void *dat
     return h->ops->send(h, peer, reliable, data, len);
 }
 static inline void net_disconnect(NetHost *h, int peer) { h->ops->disconnect(h, peer); }
+static inline void net_flush(NetHost *h)
+{
+    if (h->ops->flush) h->ops->flush(h);
+}
 static inline void net_destroy(NetHost *h)
 {
     if (h) h->ops->destroy(h);

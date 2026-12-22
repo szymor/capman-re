@@ -12,6 +12,8 @@
 #define STEP_NS     (1000000000ull / SIM_HZ)
 #define MAX_CATCHUP 5
 #define LOG_MAX     8192 /* level events kept for clients that join during a level */
+#define INPUT_QUEUE 16   /* inputs received ahead of the steps that use them */
+#define INPUT_KEEP  2    /* inputs left queued after a step at most: bounds the input delay */
 
 typedef struct Client {
     bool used;
@@ -19,8 +21,13 @@ typedef struct Client {
     int host, peer;
     int n;                          /* local players */
     uint8_t slots[NET_MAX_LOCAL];   /* their player indices */
-    uint8_t input[NET_MAX_LOCAL];
-    uint32_t seq;                   /* last input seq received */
+    uint8_t input[NET_MAX_LOCAL];   /* the input of the current step */
+    uint32_t seq;                   /* its seq: acknowledged in snapshots */
+    uint8_t queue[INPUT_QUEUE][NET_MAX_LOCAL];
+    uint32_t queue_seq[INPUT_QUEUE];
+    int queue_head, queue_count;
+    uint32_t last_queued;           /* newest seq received */
+    bool is_host;                   /* the game host (see Roster) */
 } Client;
 
 struct Server {
@@ -46,6 +53,8 @@ struct Server {
     View view;
     uint8_t buf[NET_PACKET_MAX];
 
+    Discovery *discovery;
+
     thrd_t thread;
     atomic_bool stop;
     bool thread_running;
@@ -65,6 +74,11 @@ Server *server_create(const ServerConfig *cfg)
     s->cfg = *cfg;
     if (s->cfg.first_level < 1) s->cfg.first_level = 1;
     if (s->cfg.last_level < s->cfg.first_level) s->cfg.last_level = s->cfg.first_level;
+    if (s->cfg.discoverable) {
+        char err[128];
+        s->discovery = discovery_responder(err, sizeof err);
+        if (!s->discovery) fprintf(stderr, "server: LAN discovery off: %s\n", err);
+    }
     return s;
 }
 
@@ -73,6 +87,7 @@ void server_destroy(Server *s)
     if (!s) return;
     server_thread_stop(s);
     for (int i = 0; i < s->host_count; i++) net_destroy(s->hosts[i]);
+    discovery_close(s->discovery);
     free(s);
 }
 
@@ -81,6 +96,18 @@ bool server_add_host(Server *s, NetHost *h)
     if (s->host_count >= SERVER_MAX_HOSTS) return false;
     s->hosts[s->host_count++] = h;
     return true;
+}
+
+void server_info(const Server *s, ServerInfo *info)
+{
+    memset(info, 0, sizeof *info);
+    snprintf(info->name, sizeof info->name, "%s", s->cfg.name[0] ? s->cfg.name : "CAPMAN SERVER");
+    info->port = s->cfg.port;
+    info->mode = (uint8_t)s->cfg.opt.mode;
+    for (int i = 0; i < SIM_MAX_PLAYERS; i++) info->players += s->roster.present[i];
+    info->max_players = SIM_MAX_PLAYERS;
+    if (s->playing) memcpy(info->level, s->level.name, sizeof info->level);
+    info->level[sizeof info->level - 1] = 0;
 }
 
 /* ---- sending ------------------------------------------------------------------------ */
@@ -134,7 +161,27 @@ static void send_level_state(Server *s, const Client *c)
 
 static void send_roster(Server *s)
 {
-    broadcast(s, true, msg_roster(s->buf, sizeof s->buf, &s->roster));
+    Roster *r = &s->roster;
+    r->host = NOBODY_SLOT;
+    for (int i = 0; i < SERVER_MAX_CLIENTS; i++)
+        if (s->clients[i].used && s->clients[i].welcomed && s->clients[i].is_host) r->host = s->clients[i].slots[0];
+    r->started = s->playing;
+    r->mode = (uint8_t)s->cfg.opt.mode;
+    broadcast(s, true, msg_roster(s->buf, sizeof s->buf, r));
+}
+
+/* The first client is the host; when the host leaves, the client that has been there longest
+ * takes over (clients are kept in joining order of their slots in clients[]). */
+static void pick_host(Server *s)
+{
+    Client *first = NULL;
+    for (int i = 0; i < SERVER_MAX_CLIENTS; i++) {
+        Client *c = &s->clients[i];
+        if (!c->used || !c->welcomed) continue;
+        if (c->is_host) return;
+        if (!first || c->slots[0] < first->slots[0]) first = c;
+    }
+    if (first) first->is_host = true;
 }
 
 static void send_snapshots(Server *s)
@@ -169,6 +216,7 @@ static bool start_level(Server *s, int no)
     s->log_count = 0;
     game_start_level(&s->game, &lv);
     view_level_from_game(&s->level, &s->game, no);
+    if (s->cfg.log) printf("level %d: %s\n", no, s->level.name);
     send_level(s, NULL);
     flush_events(s);
     return true;
@@ -195,7 +243,9 @@ static void new_game(Server *s)
     }
     s->playing = true;
     s->paused = false;
+    if (s->cfg.log) printf("game started\n");
     start_next_level(s, true);
+    send_roster(s);
 }
 
 static void confirm(Server *s)
@@ -255,10 +305,13 @@ static void handle_hello(Server *s, Client *c, Reader *r)
         s->roster.present[c->slots[k]] = true;
         memcpy(s->roster.names[c->slots[k]], names[k], NET_NAME_MAX);
     }
+    if (s->cfg.log)
+        for (int k = 0; k < n; k++) printf("player %d joined: %s\n", c->slots[k] + 1, names[k]);
     send_to(s, c, true, msg_welcome(s->buf, sizeof s->buf, n, c->slots));
+    pick_host(s);
     send_roster(s);
     if (!s->playing) {
-        new_game(s);
+        if (!s->cfg.lobby) new_game(s); /* otherwise the host starts it (C_START) */
         return;
     }
     s->paused = false; /* only a lone client may pause */
@@ -271,6 +324,7 @@ static void drop_client(Server *s, Client *c)
 {
     if (c->welcomed) {
         for (int k = 0; k < c->n; k++) {
+            if (s->cfg.log) printf("player %d left: %s\n", c->slots[k] + 1, s->roster.names[c->slots[k]]);
             s->roster.present[c->slots[k]] = false;
             s->roster.names[c->slots[k]][0] = 0;
             if (s->playing) game_remove_player(&s->game, c->slots[k]);
@@ -278,9 +332,11 @@ static void drop_client(Server *s, Client *c)
     }
     memset(c, 0, sizeof *c);
     if (client_count(s) == 0) {
+        if (s->cfg.log && s->playing) printf("game stopped: no players\n");
         s->playing = false;
         s->paused = false;
     } else {
+        pick_host(s);
         send_roster(s);
         flush_events(s);
     }
@@ -298,17 +354,35 @@ static void handle_packet(Server *s, Client *c, const uint8_t *data, size_t len)
     switch (data[0]) {
     case C_INPUT: {
         uint32_t seq;
-        int n;
-        uint8_t in[NET_MAX_LOCAL];
-        if (!read_input(&r, &seq, &n, in) || (int32_t)(seq - c->seq) <= 0) break;
-        c->seq = seq;
-        for (int k = 0; k < n && k < c->n; k++) c->input[k] = in[k];
+        int n, count;
+        uint8_t in[NET_INPUT_MAX][NET_MAX_LOCAL];
+        if (!read_input(&r, &seq, &n, &count, in)) break;
+        for (int i = 0; i < count; i++) {
+            uint32_t sq = seq - (uint32_t)(count - 1 - i);
+            if ((int32_t)(sq - c->last_queued) <= 0) continue; /* had it already */
+            if (c->queue_count == INPUT_QUEUE) { /* drop the oldest */
+                c->queue_head = (c->queue_head + 1) % INPUT_QUEUE;
+                c->queue_count--;
+            }
+            int slot = (c->queue_head + c->queue_count++) % INPUT_QUEUE;
+            memset(c->queue[slot], 0, sizeof c->queue[slot]);
+            for (int k = 0; k < n && k < c->n; k++) c->queue[slot][k] = in[i][k];
+            c->queue_seq[slot] = sq;
+            c->last_queued = sq;
+        }
         break;
     }
-    case C_CONFIRM: confirm(s); break;
+    case C_CONFIRM: /* only the host moves the game on, as in the original */
+        if (c->is_host) confirm(s);
+        break;
+    case C_START:
+        if (c->is_host && !s->playing) new_game(s);
+        break;
     case C_PAUSE: {
         bool on;
-        if (read_pause(&r, &on) && client_count(s) == 1 && s->playing) s->paused = on;
+        if (!read_pause(&r, &on) || client_count(s) != 1 || !s->playing) break;
+        if (s->paused && !on) game_restart_timer(&s->game);
+        s->paused = on;
         break;
     }
     default: break;
@@ -349,14 +423,27 @@ static void poll_network(Server *s)
 
 /* ---- stepping ----------------------------------------------------------------------- */
 
+/* One queued input per step; with none queued the last one is held. */
+static void next_input(Client *c)
+{
+    do {
+        if (c->queue_count == 0) return;
+        memcpy(c->input, c->queue[c->queue_head], sizeof c->input);
+        c->seq = c->queue_seq[c->queue_head];
+        c->queue_head = (c->queue_head + 1) % INPUT_QUEUE;
+        c->queue_count--;
+    } while (c->queue_count > INPUT_KEEP);
+}
+
 static void step(Server *s)
 {
     Game *g = &s->game;
     uint8_t input[SIM_MAX_PLAYERS] = { 0 };
     for (int i = 0; i < SERVER_MAX_CLIENTS; i++) {
-        const Client *c = &s->clients[i];
-        if (c->used && c->welcomed)
-            for (int k = 0; k < c->n; k++) input[c->slots[k]] = c->input[k];
+        Client *c = &s->clients[i];
+        if (!c->used || !c->welcomed) continue;
+        next_input(c);
+        for (int k = 0; k < c->n; k++) input[c->slots[k]] = c->input[k];
     }
     s->frame++;
     if (s->paused) return;
@@ -370,6 +457,11 @@ static void step(Server *s)
 uint64_t server_update(Server *s, uint64_t now_ns)
 {
     poll_network(s);
+    if (s->discovery) {
+        ServerInfo info;
+        server_info(s, &info);
+        discovery_respond(s->discovery, &info);
+    }
     if (s->next_ns == 0) s->next_ns = now_ns;
     if ((int64_t)(now_ns - s->next_ns) > (int64_t)(MAX_CATCHUP * STEP_NS)) /* fell behind: drop steps */
         s->next_ns = now_ns - (MAX_CATCHUP - 1) * STEP_NS;
@@ -380,6 +472,7 @@ uint64_t server_update(Server *s, uint64_t now_ns)
         stepped = true;
     }
     if (stepped && s->playing) send_snapshots(s);
+    for (int h = 0; h < s->host_count; h++) net_flush(s->hosts[h]);
     return s->next_ns;
 }
 

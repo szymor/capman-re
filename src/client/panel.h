@@ -31,11 +31,21 @@ typedef struct Panel {
     bool quit;         /* the result once it is away */
     bool closing;
     bool fresh;        /* opened this frame: the key that opened it is not for the panel */
+    bool waiting;      /* network, not the host: Enter does nothing, Esc leaves the game */
+    bool quit_on_enter; /* game over: Enter goes back to the menu */
 } Panel;
 
-/* center_x: horizontal centre in 800x600 coordinates (the original used the screen centre). */
-void panel_open(Panel *p, PanelType type, int level_no, const char *level_name, bool custom_level,
-                int center_x);
+typedef struct PanelInfo {
+    int level_no;
+    const char *level_name;
+    bool no_level_number; /* custom levels and network games: "LEVEL:" */
+    int center_x;         /* horizontal centre in 800x600 coordinates (the original: the screen's) */
+    bool network;         /* level complete: the summary; only the host moves the game on */
+    bool host;
+    const char *winner, *loser; /* network level complete (FormatSummary 0x40acb0) */
+} PanelInfo;
+
+void panel_open(Panel *p, PanelType type, const PanelInfo *info);
 void panel_free(Panel *p);
 /* Start sliding away; quit selects the result. */
 void panel_close(Panel *p, bool quit);

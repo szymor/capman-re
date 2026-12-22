@@ -6,8 +6,16 @@
 #include <stdio.h>
 #include <string.h>
 
-void panel_open(Panel *p, PanelType type, int level_no, const char *level_name, bool custom_level, int center_x)
+static void text_centered(Panel *p, int y, const char *t)
 {
+    font_draw(&g_font, p->box.w / 2 - (int)strlen(t) * 5, y, t, true);
+}
+
+void panel_open(Panel *p, PanelType type, const PanelInfo *in)
+{
+    int level_no = in->level_no, center_x = in->center_x;
+    const char *level_name = in->level_name;
+    bool custom_level = in->no_level_number;
     int w = 350, h = type == PANEL_QUIT ? 100 : 170;
     memset(p, 0, sizeof *p);
     p->type = type;
@@ -17,6 +25,7 @@ void panel_open(Panel *p, PanelType type, int level_no, const char *level_name, 
     if (!framebox_create(&p->box, w, h, SDL_rand(3), true)) return;
     p->open = true;
     p->fresh = true;
+    p->waiting = in->network && !in->host && type != PANEL_PAUSE && type != PANEL_QUIT;
 
     int cx = w / 2;
     char buf[64];
@@ -48,14 +57,30 @@ void panel_open(Panel *p, PanelType type, int level_no, const char *level_name, 
         break;
     case PANEL_LEVEL_COMPLETE:
         audio_music_stop();
-        ui_text_centered(cx, 30, level_name);
-        font_draw(&g_font, cx - 50, 45, "COMPLETED!", true);
-        font_draw(&g_font, cx - 115, h - 40, "PRESS ENTER TO CONTINUE", true);
+        if (in->network && in->winner) { /* deathmatch and eatmatch */
+            font_draw(&g_font, cx - 55, 30, "SUMMARY OF:", true);
+            ui_text_centered(cx, 45, level_name);
+            snprintf(buf, sizeof buf, "WINNER: %s", in->winner);
+            text_centered(p, 65, buf);
+            snprintf(buf, sizeof buf, "LOSER: %s", in->loser ? in->loser : "");
+            text_centered(p, 80, buf);
+        } else {
+            ui_text_centered(cx, 30, level_name);
+            font_draw(&g_font, cx - 50, 45, "COMPLETED!", true);
+        }
+        if (p->waiting) {
+            font_draw(&g_font, cx - 115, h - 55, "WAITING FOR NEW LEVEL..", true);
+            font_draw(&g_font, cx - 110, h - 40, "PRESS ESC TO QUIT GAME", true);
+        } else {
+            font_draw(&g_font, cx - 115, h - 40, "PRESS ENTER TO CONTINUE", true);
+        }
         break;
     case PANEL_GAME_OVER:
         audio_music_stop();
         font_draw(&g_font, cx - 55, 65, "GAME OVER !", true);
-        font_draw(&g_font, cx - 115, 125, "PRESS ENTER TO CONTINUE", true);
+        if (p->waiting) font_draw(&g_font, cx - 110, 125, "PRESS ESC TO QUIT GAME", true);
+        else font_draw(&g_font, cx - 115, 125, "PRESS ENTER TO CONTINUE", true);
+        p->quit_on_enter = !in->network;
         break;
     case PANEL_QUIT:
         font_draw(&g_font, cx - 55, 30, "QUIT GAME ?", true);
@@ -82,9 +107,10 @@ static void handle_keys(Panel *p)
 {
     if (p->closing) return;
     if (key_pressed(SDL_SCANCODE_ESCAPE)) {
-        if (p->type != PANEL_QUIT) panel_close(p, p->type == PANEL_GAME_OVER);
+        if (p->type != PANEL_QUIT) panel_close(p, p->type == PANEL_GAME_OVER || p->waiting);
         return;
     }
+    if (p->waiting) return; /* the host moves the game on; the panel goes with the new level */
     if (p->has_cursor) {
         if (key_repeated(SDL_SCANCODE_UP)) cursor_up(&p->cursor);
         if (key_repeated(SDL_SCANCODE_DOWN)) cursor_down(&p->cursor);
@@ -92,7 +118,7 @@ static void handle_keys(Panel *p)
     if (key_pressed(SDL_SCANCODE_RETURN) || key_pressed(SDL_SCANCODE_KP_ENTER)) {
         switch (p->type) {
         case PANEL_PAUSE: panel_close(p, p->cursor.index == 1); break;
-        case PANEL_GAME_OVER: panel_close(p, true); break;
+        case PANEL_GAME_OVER: panel_close(p, p->quit_on_enter); break; /* network: the host starts anew */
         case PANEL_GET_READY:
         case PANEL_LEVEL_COMPLETE: panel_close(p, false); break;
         default: break;
