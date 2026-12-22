@@ -15,6 +15,8 @@ void render_level_start(const ViewLevel *lv);
 /* Apply events to the level layer and start sounds and messages (not for a replay). */
 void render_events(const GameEvent *events, int n, bool replay);
 void render_game(const View *v, const Roster *ro, const Font *font);
+/* Canvas x of the middle of the level. */
+int render_level_center_x(void);
 /* Show a message on the bottom line for 3 s. */
 void render_message(const char *text);
 

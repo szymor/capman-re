@@ -8,6 +8,7 @@
  *   game over or the win starts a new game.
  * - Deathmatch and eatmatch: random levels RandRange(1, last_level), no "get ready"; an
  *   eatmatch level ends when every capsule is eaten and a confirm moves on.
+ * - A custom level is played again and again, in every mode (level number 0).
  * The game starts when the first client joins and stops when the last one leaves. */
 #ifndef CAPMAN_SERVER_SERVER_H
 #define CAPMAN_SERVER_SERVER_H
@@ -22,6 +23,7 @@ typedef struct ServerConfig {
     GameOptions opt;
     char levels_dir[512]; /* levelNN.txt files */
     int first_level, last_level;
+    char custom_level[1024]; /* a level file played over and over instead, or empty */
     uint32_t seed;
 } ServerConfig;
 

@@ -1,116 +1,94 @@
-/* Capman client. Single-player and hotseat games run on an embedded server (a thread, over the
- * loopback transport); the client only sends input and draws what the server sends back.
+/* Capman client: intro, main menu, game, game-completed screen (WinMain 0x409280 and its
+ * g_state dispatch). Games run on an embedded server (a thread, over the loopback transport);
+ * the client only sends input and draws what the server sends back.
  *
- * Usage: capman [-2] [level]     -2: two players on one keyboard (hotseat)
- * Keys:  player 1 arrows, Right Ctrl fire, Right Shift drop;
- *        player 2 W A S D, Left Ctrl fire, Left Shift drop;
- *        Enter continue, P pause, F1 filter, F11 or Alt+Enter fullscreen,
- *        F5/F6 sound volume, F7/F8 music volume, Esc quit.
- * Test hooks (environment): CAPMAN_WINDOW=WxH, CAPMAN_FILTER=n, CAPMAN_SEED=n,
- *        CAPMAN_AUTOPLAY=1 (random input), CAPMAN_SCREENSHOT=file.png and
- *        CAPMAN_SCREENSHOT_AT=frames (server frames; save one frame then quit). */
+ * Usage: capman [-2] [level]   start a game at once (-2: two players, hotseat)
+ * Keys:  F1 scaling filter, F11 or Alt+Enter fullscreen, F5/F6 sound volume,
+ *        F7/F8 music volume; the rest as set up in the options.
+ * Test hooks (environment): CAPMAN_WINDOW=WxH, CAPMAN_SEED=n, CAPMAN_AUTOPLAY=1 (random
+ *        input, panels closed at once, a new game after game over), CAPMAN_SCREEN=intro|menu|
+ *        completro|n (start there; n = menu page), CAPMAN_SCREENSHOT=file.png and
+ *        CAPMAN_SCREENSHOT_AT=n (in a game: server frames, elsewhere: drawn frames),
+ *        CAPMAN_SCREENSHOT_DIR=dir (F12 saves dir/shotNN.png). */
 #include "client/audio.h"
 #include "client/font.h"
 #include "client/input.h"
+#include "client/intro.h"
+#include "client/menu.h"
 #include "client/paths.h"
+#include "client/play.h"
 #include "client/render.h"
+#include "client/settings.h"
+#include "client/ui.h"
 #include "client/video.h"
-#include "net/client.h"
-#include "net/loopback.h"
-#include "server/server.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
-#include <stdlib.h>
 
-#define LAST_LEVEL 32
+Font g_font;
 
-typedef struct KeySet {
-    SDL_Scancode up, down, left, right, fire, drop;
-} KeySet;
+typedef enum Screen { SCREEN_INTRO, SCREEN_MENU, SCREEN_PLAY, SCREEN_COMPLETRO, SCREEN_QUIT } Screen;
 
-static const KeySet KEYS[2] = {
-    { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RCTRL, SDL_SCANCODE_RSHIFT },
-    { SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_A, SDL_SCANCODE_D, SDL_SCANCODE_LCTRL, SDL_SCANCODE_LSHIFT },
-};
+static Screen g_screen;
+static PlayOptions g_play;
+static char g_custom[1024];
+static int g_top_ten = -1; /* carried from a completed game through the completed screen */
 
-static Font g_font;
-static Server *g_server;
-static NetClient g_net;
-static int g_players = 1;
-static bool g_autoplay;
-
-static uint8_t read_keys(const KeySet *k)
+static void set_screen(Screen s, int top_ten)
 {
-    uint8_t in = 0;
-    if (key_down(k->up)) in |= IN_UP;
-    if (key_down(k->down)) in |= IN_DOWN;
-    if (key_down(k->left)) in |= IN_LEFT;
-    if (key_down(k->right)) in |= IN_RIGHT;
-    if (key_down(k->fire)) in |= IN_FIRE;
-    if (key_down(k->drop)) in |= IN_DROP;
-    return in;
+    switch (g_screen) { /* leave */
+    case SCREEN_INTRO: intro_stop(); break;
+    case SCREEN_MENU: menu_close(); break;
+    case SCREEN_PLAY: play_stop(); break;
+    case SCREEN_COMPLETRO: completro_stop(); break;
+    default: break;
+    }
+    g_screen = s;
+    bool ok = true;
+    switch (s) {
+    case SCREEN_INTRO: ok = intro_start(); break;
+    case SCREEN_MENU: ok = menu_open(top_ten); break;
+    case SCREEN_PLAY:
+        audio_music_stop();
+        ok = play_start(&g_play);
+        break;
+    case SCREEN_COMPLETRO: ok = completro_start(); break;
+    default: break;
+    }
+    if (!ok) {
+        SDL_Log("cannot open screen %d", s);
+        g_screen = SCREEN_QUIT;
+    }
 }
 
-static uint8_t auto_input(int idx)
+static void global_keys(void)
 {
-    static uint8_t held[SIM_MAX_PLAYERS];
-    static const uint8_t DIRS4[4] = { IN_UP, IN_DOWN, IN_LEFT, IN_RIGHT };
-    if (SDL_rand(40) == 0) held[idx] = DIRS4[SDL_rand(4)];
-    uint8_t in = held[idx];
-    if (SDL_rand(3) == 0) in |= IN_FIRE;
-    if (SDL_rand(60) == 0) in |= IN_DROP;
-    return in;
-}
-
-static void on_level(void *ud, const ViewLevel *vl)
-{
-    (void)ud;
-    render_level_start(vl);
-}
-
-static void on_events(void *ud, const GameEvent *ev, int n, bool replay)
-{
-    (void)ud;
-    render_events(ev, n, replay);
-}
-
-static const NetClientHandlers HANDLERS = { on_level, on_events };
-
-/* Start the embedded server and join it. */
-static bool start_local_game(uint32_t seed, int first_level)
-{
-    ServerConfig cfg = { 0 };
-    cfg.opt = (GameOptions){ MODE_COOP, true, true };
-    SDL_strlcpy(cfg.levels_dir, asset_path("levels"), sizeof cfg.levels_dir);
-    cfg.first_level = first_level;
-    cfg.last_level = LAST_LEVEL;
-    cfg.seed = seed;
-    NetHost *server_end, *client_end;
-    if (!(g_server = server_create(&cfg)) || !loopback_create(&server_end, &client_end)) return false;
-    server_add_host(g_server, server_end);
-    static const char *const NAMES[NET_MAX_LOCAL] = { "CAPMAN1", "CAPMAN2" };
-    netclient_init(&g_net, client_end, g_players, NAMES);
-    return server_thread_start(g_server);
-}
-
-/* The original's pause-menu panels, reduced to a centred caption for now. */
-static void draw_caption(const char *line1, const char *line2)
-{
-    int w = SDL_max(font_text_width(&g_font, line1), line2 ? font_text_width(&g_font, line2) : 0) + 40;
-    int h = line2 ? 60 : 40;
-    int x = HUD_W + (CANVAS_W - HUD_W - w) / 2, y = (CANVAS_H - h) / 2;
-    video_fill_rect(x, y, w, h, (Color){ 0, 0, 0, 200 });
-    font_draw(&g_font, x + (w - font_text_width(&g_font, line1)) / 2, y + 13, line1, true);
-    if (line2) font_draw(&g_font, x + (w - font_text_width(&g_font, line2)) / 2, y + 33, line2, true);
+    bool alt = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
+    if (key_pressed(SDL_SCANCODE_F11) || (key_pressed(SDL_SCANCODE_RETURN) && alt)) {
+        video_toggle_fullscreen();
+        g_settings.fullscreen = !g_settings.fullscreen;
+    }
+    if (key_pressed(SDL_SCANCODE_F1)) {
+        g_settings.filter = (video_get_filter() + 1) % FILTER_COUNT;
+        video_set_filter((VideoFilter)g_settings.filter);
+    }
+    int s = g_settings.sound_volume, m = g_settings.music_volume;
+    if (key_repeated(SDL_SCANCODE_F5)) s -= VOLUME_STEP;
+    if (key_repeated(SDL_SCANCODE_F6)) s += VOLUME_STEP;
+    if (key_repeated(SDL_SCANCODE_F7)) m -= VOLUME_STEP;
+    if (key_repeated(SDL_SCANCODE_F8)) m += VOLUME_STEP;
+    g_settings.sound_volume = SDL_clamp(s, 0, 100);
+    g_settings.music_volume = SDL_clamp(m, 0, 100);
+    audio_set_sound_volume(g_settings.sound_volume);
+    audio_set_music_volume(g_settings.music_volume);
 }
 
 int main(int argc, char **argv)
 {
-    int first_level = 1;
+    int first_level = 0, players = 1;
     for (int i = 1; i < argc; i++) {
-        if (SDL_strcmp(argv[i], "-2") == 0) g_players = 2;
-        else first_level = SDL_clamp(SDL_atoi(argv[i]), 1, LAST_LEVEL);
+        if (SDL_strcmp(argv[i], "-2") == 0) players = 2;
+        else first_level = SDL_clamp(SDL_atoi(argv[i]), 1, 32);
     }
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         SDL_Log("SDL_Init: %s", SDL_GetError());
@@ -120,81 +98,113 @@ int main(int argc, char **argv)
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Capman", "Cannot find the assets directory.", NULL);
         return 1;
     }
+    settings_load();
     if (!video_init("Capman")) return 1;
-    if (!render_init() || !font_load(&g_font, asset_path("gfx/font.png"), 12, 14, -2)) return 1;
-    bool have_audio = audio_init();
-    if (have_audio) audio_music_play(MUSIC_GAME);
+    if (!render_init() || !ui_init() || !font_load(&g_font, asset_path("gfx/font.png"), 12, 14, -2)) return 1;
+    video_set_filter((VideoFilter)SDL_clamp(g_settings.filter, 0, FILTER_COUNT - 1));
+    if (g_settings.fullscreen) video_toggle_fullscreen();
+    audio_init();
+    audio_set_sound_volume(g_settings.sound_volume);
+    audio_set_music_volume(g_settings.music_volume);
 
     const char *env;
-    if ((env = SDL_getenv("CAPMAN_FILTER"))) video_set_filter((VideoFilter)SDL_atoi(env));
-    g_autoplay = SDL_getenv("CAPMAN_AUTOPLAY") != NULL;
+    bool autoplay = SDL_getenv("CAPMAN_AUTOPLAY") != NULL;
     const char *shot = SDL_getenv("CAPMAN_SCREENSHOT");
     long shot_at = (env = SDL_getenv("CAPMAN_SCREENSHOT_AT")) ? SDL_atoi(env) : 30;
     uint32_t seed = (env = SDL_getenv("CAPMAN_SEED")) ? (uint32_t)SDL_strtoul(env, NULL, 10) : (uint32_t)SDL_GetTicks();
-    if (g_autoplay) SDL_srand(seed);
-    if (!start_local_game(seed, first_level)) {
-        SDL_Log("cannot start the game server");
-        return 1;
-    }
+    SDL_srand(seed);
 
-    bool running = true;
-    while (running) {
+    g_play = (PlayOptions){ players, first_level ? first_level : 1, NULL, seed, autoplay };
+    g_screen = SCREEN_QUIT; /* nothing to leave yet */
+    const char *start = SDL_getenv("CAPMAN_SCREEN");
+    if (first_level || autoplay) set_screen(SCREEN_PLAY, -1);
+    else if (start && !SDL_strcmp(start, "menu")) set_screen(SCREEN_MENU, -1);
+    else if (start && !SDL_strcmp(start, "completro")) set_screen(SCREEN_COMPLETRO, -1);
+    else if (start && start[0] >= '0' && start[0] <= '9') {
+        set_screen(SCREEN_MENU, -1);
+        menu_debug_page(SDL_atoi(start));
+    } else set_screen(SCREEN_INTRO, -1);
+
+    const char *shot_dir = SDL_getenv("CAPMAN_SCREENSHOT_DIR");
+    int shot_no = 0;
+    Uint64 last = SDL_GetTicksNS();
+    long frames = 0;
+    while (g_screen != SCREEN_QUIT) {
         input_begin_frame();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
-            if (ev.type == SDL_EVENT_QUIT) running = false;
+            if (ev.type == SDL_EVENT_QUIT) set_screen(SCREEN_QUIT, -1);
             input_handle_event(&ev);
         }
-        bool alt = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
-        if (key_pressed(SDL_SCANCODE_ESCAPE)) running = false;
-        if (key_pressed(SDL_SCANCODE_F11) || (key_pressed(SDL_SCANCODE_RETURN) && alt)) video_toggle_fullscreen();
-        if (key_pressed(SDL_SCANCODE_F1)) video_set_filter((video_get_filter() + 1) % FILTER_COUNT);
-        if (key_repeated(SDL_SCANCODE_F5)) audio_set_sound_volume(audio_sound_volume() - 4);
-        if (key_repeated(SDL_SCANCODE_F6)) audio_set_sound_volume(audio_sound_volume() + 4);
-        if (key_repeated(SDL_SCANCODE_F7)) audio_set_music_volume(audio_music_volume() - 4);
-        if (key_repeated(SDL_SCANCODE_F8)) audio_set_music_volume(audio_music_volume() + 4);
-        bool confirm = key_pressed(SDL_SCANCODE_RETURN) && !alt;
+        if (g_screen == SCREEN_QUIT) break;
+        global_keys();
+        Uint64 now = SDL_GetTicksNS();
+        float dt = (float)(now - last) / 1e9f;
+        last = now;
+        if (dt > 0.8f) dt = 0.05f; /* as WinMain does */
 
-        netclient_poll(&g_net, &HANDLERS, NULL, SDL_GetTicksNS());
-        if (g_net.state == NC_REJECTED || g_net.state == NC_CLOSED) {
-            SDL_Log("disconnected: %s", g_net.state == NC_REJECTED ? g_net.reject_reason : "connection lost");
+        int top_ten = -1;
+        MenuChoice choice;
+        if (g_screen != SCREEN_PLAY) video_begin_frame();
+        switch (g_screen) {
+        case SCREEN_INTRO:
+            if (intro_frame(dt)) set_screen(SCREEN_MENU, -1);
             break;
+        case SCREEN_MENU:
+            switch (menu_frame(dt, &choice)) {
+            case MENU_START_GAME:
+                snprintf(g_custom, sizeof g_custom, "%s", choice.custom_level);
+                g_play = (PlayOptions){ choice.players, 1, g_custom[0] ? g_custom : NULL, (uint32_t)SDL_GetTicks(),
+                                        false };
+                set_screen(SCREEN_PLAY, -1);
+                break;
+            case MENU_QUIT: set_screen(SCREEN_QUIT, -1); break;
+            default: break;
+            }
+            break;
+        case SCREEN_PLAY:
+            switch (play_frame(dt, &top_ten)) {
+            case PLAY_TO_MENU:
+                if (autoplay) {
+                    g_play.seed++;
+                    set_screen(SCREEN_PLAY, -1);
+                } else {
+                    set_screen(SCREEN_MENU, top_ten);
+                }
+                break;
+            case PLAY_COMPLETED:
+                g_top_ten = top_ten;
+                set_screen(SCREEN_COMPLETRO, -1);
+                break;
+            default: break;
+            }
+            break;
+        case SCREEN_COMPLETRO:
+            if (completro_frame(dt)) set_screen(SCREEN_MENU, g_top_ten);
+            break;
+        default: break;
         }
-        const View *latest = netclient_latest(&g_net);
-        bool paused = latest && (latest->flags & VIEW_PAUSED);
-        if (key_pressed(SDL_SCANCODE_P)) netclient_pause(&g_net, !paused);
-
-        uint8_t in[NET_MAX_LOCAL] = { 0 };
-        for (int i = 0; i < g_players; i++) in[i] = g_autoplay ? auto_input(i) : read_keys(&KEYS[i]);
-        netclient_send_input(&g_net, in);
-        if (latest && latest->phase != PHASE_PLAYING && (confirm || (g_autoplay && latest->phase != PHASE_READY)))
-            netclient_confirm(&g_net);
-
-        video_begin_frame();
-        const View *v = netclient_view(&g_net, SDL_GetTicksNS());
-        if (v && g_net.have_level) {
-            render_game(v, &g_net.roster, &g_font);
-            char status[64];
-            snprintf(status, sizeof status, "LEVEL %d", g_net.level.no);
-            font_draw(&g_font, CANVAS_W - 10 - font_text_width(&g_font, status), 585, status, true);
-            if (v->flags & VIEW_PAUSED) draw_caption("PAUSED", NULL);
-            else if (v->flags & VIEW_WON) draw_caption("CONGRATULATIONS", "ALL LEVELS DONE");
-            else if (v->phase == PHASE_READY) draw_caption(g_net.level.name, "GET READY");
-            else if (v->phase == PHASE_LEVEL_COMPLETE) draw_caption("LEVEL COMPLETE", "PRESS ENTER");
-            else if (v->phase == PHASE_GAME_OVER) draw_caption("GAME OVER", "PRESS ENTER");
-        }
+        if (g_screen == SCREEN_QUIT) break;
         video_end_frame();
-        if (shot && latest && (long)latest->frame >= shot_at) {
+        frames++;
+        if (shot_dir && key_pressed(SDL_SCANCODE_F12)) {
+            char path[1100];
+            snprintf(path, sizeof path, "%s/shot%02d.png", shot_dir, shot_no++);
+            if (!video_save_screenshot(path)) SDL_Log("screenshot: %s", SDL_GetError());
+        }
+        long at = g_screen == SCREEN_PLAY ? (long)play_frames() : frames;
+        if (shot && at >= shot_at) {
             if (!video_save_screenshot(shot)) SDL_Log("screenshot: %s", SDL_GetError());
-            running = false;
+            set_screen(SCREEN_QUIT, -1);
+            break;
         }
         video_present();
     }
 
-    netclient_close(&g_net);
-    server_destroy(g_server);
+    settings_save();
     audio_shutdown();
     font_free(&g_font);
+    ui_shutdown();
     render_shutdown();
     video_shutdown();
     SDL_Quit();

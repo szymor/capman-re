@@ -42,6 +42,8 @@ void render_shutdown(void)
     image_free(&g_layer);
 }
 
+int render_level_center_x(void) { return g_level_x + g_level.w * TILE_SIZE / 2; }
+
 void render_message(const char *text)
 {
     SDL_strlcpy(g_message, text, 21); /* ShowMessage keeps 20 characters */

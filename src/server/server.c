@@ -155,9 +155,10 @@ static void send_snapshots(Server *s)
 
 static bool start_level(Server *s, int no)
 {
-    char path[600], err[256];
+    char path[1100], err[256];
     LevelData lv;
-    snprintf(path, sizeof path, "%s/level%02d.txt", s->cfg.levels_dir, no);
+    if (no == 0) snprintf(path, sizeof path, "%s", s->cfg.custom_level);
+    else snprintf(path, sizeof path, "%s/level%02d.txt", s->cfg.levels_dir, no);
     if (level_load_file(&lv, path, err, sizeof err)) {
         fprintf(stderr, "server: %s\n", err);
         return false;
@@ -178,7 +179,8 @@ static void start_next_level(Server *s, bool first)
 {
     Game *g = &s->game;
     int no;
-    if (g->opt.mode == MODE_COOP) no = first ? s->cfg.first_level : s->level_no + 1;
+    if (s->cfg.custom_level[0]) no = 0;
+    else if (g->opt.mode == MODE_COOP) no = first ? s->cfg.first_level : s->level_no + 1;
     else no = game_rand_range(g, 1, s->cfg.last_level);
     if (!start_level(s, no) && no != s->cfg.first_level) start_level(s, s->cfg.first_level);
 }
@@ -204,7 +206,7 @@ static void confirm(Server *s)
     case PHASE_READY: game_begin(g); break;
     case PHASE_LEVEL_COMPLETE:
         if (s->won) new_game(s);
-        else if (g->opt.mode == MODE_COOP && s->level_no >= s->cfg.last_level) s->won = true;
+        else if (g->opt.mode == MODE_COOP && s->level_no >= s->cfg.last_level) s->won = true; /* ChangeLevel 0x40a2e0 */
         else start_next_level(s, false);
         break;
     case PHASE_GAME_OVER: new_game(s); break;

@@ -53,6 +53,13 @@ add_executable(capman
     src/client/font.c
     src/client/paths.c
     src/client/render.c
+    src/client/settings.c
+    src/client/ui.c
+    src/client/menu.c
+    src/client/panel.c
+    src/client/credits.c
+    src/client/intro.c
+    src/client/play.c
 )
 target_link_libraries(capman PRIVATE capman_server PkgConfig::SDL3 PkgConfig::SDL3_MIXER m)
 # Fallback asset location for running from the build tree.

@@ -32,6 +32,8 @@ void video_shutdown(void);
 bool image_load(Image *img, const char *path); /* PNG */
 bool image_create_target(Image *img, int w, int h); /* transparent; draw into it with video_set_target */
 void image_free(Image *img);
+/* Bilinear instead of nearest sampling when the image is scaled (photographic images). */
+void image_set_smooth(Image *img, bool smooth);
 /* Draw into img instead of the canvas; NULL returns to the canvas. */
 void video_set_target(Image *img);
 /* Restrict drawing to a rectangle; w <= 0 removes the restriction. */
@@ -48,6 +50,8 @@ void video_blit_alpha(const Image *img, int sx, int sy, int w, int h, int dx, in
 void video_blit_scaled(const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh,
                        uint8_t alpha);
 void video_fill_rect(int x, int y, int w, int h, Color c);
+/* Replace the pixels, alpha included (for clearing parts of a render target). */
+void video_fill_rect_raw(int x, int y, int w, int h, Color c);
 
 void video_set_filter(VideoFilter f);
 VideoFilter video_get_filter(void);

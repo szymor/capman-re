@@ -26,7 +26,7 @@ static int g_channel_sound[CHANNELS];
 static MIX_Track *g_music_track;
 static MIX_Audio *g_music;
 static int g_music_id = -1;
-static int g_sound_volume = 48, g_music_volume = 48;
+static int g_sound_volume = 100, g_music_volume = 20;
 
 bool audio_init(void)
 {
@@ -65,13 +65,18 @@ void audio_shutdown(void)
     MIX_Quit();
 }
 
-void audio_play(SoundId id)
+void audio_play_ex(SoundId id, int ch, float gain)
 {
-    if (!g_mixer || id < 0 || id >= SND_COUNT || !g_sounds[id]) return;
-    int ch = SOUND_CHANNEL[id];
+    if (!g_mixer || id < 0 || id >= SND_COUNT || !g_sounds[id] || ch < 0 || ch >= CHANNELS) return;
     MIX_SetTrackAudio(g_channels[ch], g_sounds[id]);
+    MIX_SetTrackGain(g_channels[ch], gain);
     MIX_PlayTrack(g_channels[ch], 0);
     g_channel_sound[ch] = id;
+}
+
+void audio_play(SoundId id)
+{
+    if (id >= 0 && id < SND_COUNT) audio_play_ex(id, SOUND_CHANNEL[id], 1.0f);
 }
 
 void audio_stop(SoundId id)

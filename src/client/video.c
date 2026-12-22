@@ -97,6 +97,11 @@ void video_set_clip(int x, int y, int w, int h)
     SDL_SetRenderClipRect(g_renderer, w > 0 ? &r : NULL);
 }
 
+void image_set_smooth(Image *img, bool smooth)
+{
+    if (img->tex) SDL_SetTextureScaleMode(img->tex, smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+}
+
 void image_free(Image *img)
 {
     if (img->tex) SDL_DestroyTexture(img->tex);
@@ -138,6 +143,14 @@ void video_fill_rect(int x, int y, int w, int h, Color c)
 {
     SDL_FRect r = { (float)x, (float)y, (float)w, (float)h };
     SDL_SetRenderDrawBlendMode(g_renderer, c.a == 255 ? SDL_BLENDMODE_NONE : SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(g_renderer, c.r, c.g, c.b, c.a);
+    SDL_RenderFillRect(g_renderer, &r);
+}
+
+void video_fill_rect_raw(int x, int y, int w, int h, Color c)
+{
+    SDL_FRect r = { (float)x, (float)y, (float)w, (float)h };
+    SDL_SetRenderDrawBlendMode(g_renderer, SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawColor(g_renderer, c.r, c.g, c.b, c.a);
     SDL_RenderFillRect(g_renderer, &r);
 }

@@ -240,6 +240,16 @@ Picking up anything in 4..9 except health replaces the previous special (seconda
 - **Bonus lifetime:** 15 s (`15 / dt` frames).
 - **HUD:** status boxes at (25, 20 + 140·index); bottom line shows `V 1.01` or a message for 3 s.
 
+## Front end (phase 5)
+
+- **Menu** (`Menu_BuildPage` 0x40d740, `Menu_Run` 0x40e670, `Menu_HandleKey` 0x40f940, `Menu_Select` 0x40ff00, `Menu_ChangeValue` 0x40fc60, `Menu_EditName` 0x40fb90, WM_CHAR 0x410950): each page is a blue wall frame filled with (0,0,8), drawn at 50 % at (50, y). Changing page plays the menu-out sound, slides the frame down at 2500 px/s until it is off screen, builds the new page, plays menu-in and slides it up to y 150 (custom levels: 50). Items start at y 50 (main) or 60, 30 px apart, text at x 70; the cursor is a walking player of a random colour that eases to its target. Pages: 0 main, 1 new game, 2 options, 3/4 player keys, 5–9 DirectPlay (not ported), 10 credits, 11 custom levels, 12 best scores. Names: up to 14 characters ≥ 32; Enter toggles editing and the cursor moves behind the name. Volumes step by 4 (0..100, "NO SOUND"/"NO MUSIC" at 0).
+- **Key names** for the controls page come from a table in the exe ("ARROW UP", "R CONTROL", "NUMPAD 7", …). Defaults: player 1 arrows, Right Ctrl fire, Right Alt special; player 2 D/C/X/V, Q fire, W special.
+- **Best scores** (`UpdateBestScores` 0x40ae40): ten rows of name, score, level; a score enters only if it beats a row (ties do not). Game over and the game-completed screen open the menu on the best-score page with "CONGRATULATIONS! A TOP TEN SCORE!" and the cursor on the new row.
+- **Panels** (`PauseMenu_ctor` 0x4132c0, `PauseMenu_Frame` 0x413960): 350×170 (network quit question 350×100), random wall colour, slide up from the bottom and down when closed. Opening one stops the fuse sound; get ready starts the game music.
+- **Error screen** (`ErrorScreen_ctor` 0x4071f0): 400×200 red frame, three centred lines, "ERROR !" and "PRESS ENTER TO CONTINUE".
+- **Intro** (0x408370), **credits** (0x403870) and the **game-completed screen** (`Completro`): timings, positions and texts as in `intro.c` and `credits.c`; the texts are copied from the exe.
+- **Game state Esc:** in game Esc opens the pause panel (network games: the quit question); in the credits it returns to the menu.
+
 ## Open questions
 
 - Verify the port against the original under wine (phase 8): movement timing, bug behaviour, bullet ranges.
