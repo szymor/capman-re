@@ -140,7 +140,9 @@ static void test_round_trips(void)
     Roster ro = { { true, false, true, false }, { "A", "", "C", "" }, 2, true, MODE_EATMATCH }, ro2;
     len = msg_roster(buf, sizeof buf, &ro);
     r = reader(buf + 1, len - 1);
-    CHECK(read_roster(&r, &ro2) && memcmp(&ro, &ro2, sizeof ro) == 0);
+    CHECK(read_roster(&r, &ro2) && ro2.host == ro.host && ro2.started == ro.started && ro2.mode == ro.mode);
+    for (int i = 0; i < SIM_MAX_PLAYERS; i++) /* field by field: padding and bytes after a name are unset */
+        CHECK(ro2.present[i] == ro.present[i] && strcmp(ro2.names[i], ro.names[i]) == 0);
 
     /* an encoder that runs out of room says so */
     CHECK(msg_snapshot(buf, 100, &v1) == 0);

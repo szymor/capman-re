@@ -16,6 +16,7 @@
  *   --no-discovery    do not answer LAN discovery
  * SIGINT or SIGTERM stops it. */
 #define _POSIX_C_SOURCE 200809L
+#include "net/cthreads.h"
 #include "net/enet_host.h"
 #include "server/server.h"
 
@@ -27,6 +28,10 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <timeapi.h>
+#endif
 
 static volatile sig_atomic_t g_stop;
 
@@ -46,12 +51,21 @@ static bool is_dir(const char *p)
 static bool find_levels(char *out, size_t n)
 {
     char exe[PATH_MAX];
+#ifdef _WIN32
+    long len = (long)GetModuleFileNameA(NULL, exe, sizeof exe - 1);
+    if (len >= (long)sizeof exe - 1) len = 0;
+#else
     ssize_t len = readlink("/proc/self/exe", exe, sizeof exe - 1);
+#endif
     if (len > 0) {
         exe[len] = 0;
         char *slash = strrchr(exe, '/');
+#ifdef _WIN32
+        char *bslash = strrchr(exe, '\\');
+        if (!slash || (bslash && bslash > slash)) slash = bslash;
+#endif
         if (slash) *slash = 0;
-        const char *rel[] = { "assets/levels", "../assets/levels", "../share/capman/levels" };
+        const char *rel[] = { "assets/levels", "../assets/levels", "../share/capman/assets/levels" };
         for (size_t i = 0; i < sizeof rel / sizeof *rel; i++) {
             char path[PATH_MAX + 32];
             snprintf(path, sizeof path, "%s/%s", exe, rel[i]);
@@ -157,9 +171,15 @@ int main(int argc, char **argv)
     Server *s = server_create(&cfg);
     if (!s) return 1;
     server_add_host(s, host);
+#ifdef _WIN32
+    signal(SIGINT, on_signal);
+    signal(SIGTERM, on_signal);
+    timeBeginPeriod(1); /* 1 ms sleeps instead of the default 15.6 ms */
+#else
     struct sigaction sa = { .sa_handler = on_signal };
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
+#endif
     static const char *const MODES[] = { "coop", "deathmatch", "eatmatch" };
     printf("capman-server: %s, %s, bugs %s, port %u%s\n", cfg.name, MODES[cfg.opt.mode], cfg.opt.bugs ? "on" : "off",
            cfg.port, cfg.discoverable ? ", LAN discovery on" : "");

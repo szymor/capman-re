@@ -20,7 +20,16 @@ endif()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3>=3.4)
 pkg_check_modules(SDL3_MIXER REQUIRED IMPORTED_TARGET sdl3-mixer>=3.2)
-pkg_check_modules(ENET REQUIRED IMPORTED_TARGET libenet>=1.3)
+# ENet carries network games. Without it the game still builds, with network play turned off.
+option(CAPMAN_REQUIRE_ENET "Fail when ENet is missing instead of building without network play" ON)
+if(CAPMAN_REQUIRE_ENET)
+    pkg_check_modules(ENET REQUIRED IMPORTED_TARGET libenet>=1.3)
+else()
+    pkg_check_modules(ENET IMPORTED_TARGET libenet>=1.3)
+    if(NOT ENET_FOUND)
+        message(WARNING "ENet not found: building without network play")
+    endif()
+endif()
 
 # Game logic: pure C, no SDL, shared by the client and the server.
 add_library(capman_sim STATIC
@@ -38,7 +47,14 @@ add_library(capman_net STATIC
     src/net/enet_host.c
     src/net/discovery.c
 )
-target_link_libraries(capman_net PUBLIC capman_sim PkgConfig::ENET)
+target_link_libraries(capman_net PUBLIC capman_sim)
+if(ENET_FOUND)
+    target_link_libraries(capman_net PUBLIC PkgConfig::ENET)
+    target_compile_definitions(capman_net PRIVATE CAPMAN_HAVE_ENET)
+endif()
+if(WIN32)
+    target_link_libraries(capman_net PUBLIC ws2_32 winmm)
+endif()
 
 # The game server: embedded in the client, and the headless capman-server.
 find_package(Threads REQUIRED)
@@ -71,6 +87,20 @@ add_executable(capman
 target_link_libraries(capman PRIVATE capman_server PkgConfig::SDL3 PkgConfig::SDL3_MIXER m)
 # Fallback asset location for running from the build tree.
 target_compile_definitions(capman PRIVATE CAPMAN_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
+if(WIN32)
+    set_target_properties(capman PROPERTIES WIN32_EXECUTABLE ON) # no console window
+endif()
+
+# Install: on Windows everything in one folder (capman.exe beside assets\), elsewhere
+# bin/ and share/capman/assets, both of which the client and server look for.
+if(WIN32)
+    install(TARGETS capman capman-server RUNTIME DESTINATION .)
+    install(DIRECTORY assets/ DESTINATION assets)
+else()
+    include(GNUInstallDirs)
+    install(TARGETS capman capman-server RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(DIRECTORY assets/ DESTINATION ${CMAKE_INSTALL_DATADIR}/capman/assets)
+endif()
 
 # Tests.
 enable_testing()

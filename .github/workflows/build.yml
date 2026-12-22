@@ -1,0 +1,59 @@
+# Builds and tests the port on Linux (plain and with ASan/UBSan) and Windows, and keeps the
+# Windows package as a build artifact. The original game (capman/) is not in the repository,
+# so test_level checks the converted levels only.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    # Arch has SDL 3.4, SDL3_mixer with libxmp and ENet as packages.
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitize: [OFF, ON]
+    steps:
+      - name: Install packages
+        run: pacman -Syu --noconfirm --needed base-devel cmake pkgconf sdl3 sdl3_mixer enet
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -DCAPMAN_SANITIZE=${{ matrix.sanitize }}
+          cmake --build build --parallel
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ctest --test-dir build --output-on-failure
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-sdl3-mixer
+            mingw-w64-ucrt-x86_64-enet
+      - uses: actions/checkout@v4
+      - name: Build and package
+        run: tools/package-windows.sh -G Ninja -DCAPMAN_REQUIRE_ENET=ON
+      - name: Test
+        run: ctest --test-dir build-win --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capman-win64
+          path: dist/capman-win64/

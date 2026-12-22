@@ -1,8 +1,8 @@
 #include "net/loopback.h"
+#include "net/cthreads.h"
 
 #include <stdlib.h>
 #include <string.h>
-#include <threads.h>
 
 typedef struct Packet {
     struct Packet *next;

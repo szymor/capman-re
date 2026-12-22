@@ -7,3 +7,4 @@
 *.gpr
 *.rep/
 /re/
+/dist/

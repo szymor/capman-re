@@ -13,7 +13,7 @@
 | Audio | SDL3_mixer: S3M music through libxmp, plus WAV sound effects. |
 | Assets | Treated as abandonware and committed to the repo, **converted once to open formats** (PNG, WAV, S3M, text levels) in `assets/`. The original `capman/` folder is gitignored and only used as the conversion source and reference. |
 | Settings | Own format (simple `key = value` text file in the user's config dir). |
-| Platform / build | Linux, CMake, C11, `-Wall -Wextra`. |
+| Platform / build | Linux and Windows (mingw-w64), CMake, C11, `-Wall -Wextra`. |
 | Git | Work on `master`. |
 | Order | Single-player on the embedded server first, then the headless server and multiplayer. |
 
@@ -93,6 +93,12 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
   - Bugs: a bug is armed when its type matches the wall colour (on yellow walls, yellow bugs shoot). Their bullets fly at 250 px/s and live as long as the pistol's. Bug firing and turning are random per frame (`RandRange(0,150)`), so they depend on the frame rate; the port uses 60 fps.
   - The player's spawn animation is frames 0–3 of its sheet row at 8 fps in both.
 
+### 9. Windows build and CI ✅
+- **Portability:** `src/net/cthreads.h` gives the C11 thread calls over winpthreads where the C library has no `<threads.h>` (mingw). LAN discovery uses Winsock on Windows. ENet is optional (`-DCAPMAN_REQUIRE_ENET=OFF`): without it the game builds with network play turned off, and creating or joining a network game says so. The client is a GUI program (no console window); `capman-server` finds `assets\levels` beside its exe and asks Windows for 1 ms sleeps. `cmake --install` puts everything in one folder on Windows, and `bin/` plus `share/capman/assets` elsewhere.
+- **Cross-compiling from Linux:** `cmake/mingw-w64-x86_64.cmake` is the toolchain file; `tools/package-windows.sh` builds, installs and adds the DLLs the programs import, into `dist/capman-win64` and `dist/capman-win64.zip`. In an MSYS2 shell the same script builds natively. The Windows tests pass under wine, and the packaged game runs under wine (offscreen) with gamepad input.
+- **Limits of this machine's mingw packages:** there is no mingw ENet, and the mingw SDL3_mixer is built without libxmp, so a package made here has **no network play and no music** (sound effects work; the music is S3M). A mingw ENet and an SDL3_mixer with libxmp lift both; MSYS2's packages have them.
+- **CI:** `.github/workflows/build.yml` (GitHub Actions): Linux in an Arch container (SDL 3.4 is not in Ubuntu), plain and with ASan/UBSan, build and ctest; Windows under MSYS2 UCRT64 with SDL3, SDL3_mixer and ENet, build, ctest and the package as an artifact. The repository has no remote yet, so the workflow has not run.
+
 ## Layout
 ```
 CMakeLists.txt
@@ -100,7 +106,9 @@ src/sim/       game logic library (no SDL)
 src/net/       protocol, transports (loopback, ENet)
 src/server/    server loop + headless main
 src/client/    SDL3 client: video, audio, input, menus, HUD, rendering
-tools/         asset converters and dumpers
+tools/         asset converters and dumpers, package-windows.sh
+cmake/         mingw-w64 toolchain file
+.github/       CI workflow
 assets/        converted game data
 docs/          formats.md, re-notes.md
 ```

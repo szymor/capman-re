@@ -1,12 +1,12 @@
 #define _POSIX_C_SOURCE 200809L
 #include "server/server.h"
+#include "net/cthreads.h"
 #include "net/protocol.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <threads.h>
 #include <time.h>
 
 #define STEP_NS     (1000000000ull / SIM_HZ)

@@ -1,9 +1,11 @@
 #include "net/enet_host.h"
 
-#include <enet/enet.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef CAPMAN_HAVE_ENET
+#include <enet/enet.h>
 
 #define CHANNELS     2
 #define CONNECT_MS   5000
@@ -173,6 +175,26 @@ NetHost *enet_client_host(const char *address, uint16_t port, char *err, size_t 
     e->base.ops = &ENET_OPS;
     return &e->base;
 }
+
+#else /* built without ENet: no network games */
+
+#define NO_ENET "this build has no network play (built without ENet)"
+
+NetHost *enet_server_host(uint16_t port, int max_peers, char *err, size_t errlen)
+{
+    (void)port, (void)max_peers;
+    snprintf(err, errlen, NO_ENET);
+    return NULL;
+}
+
+NetHost *enet_client_host(const char *address, uint16_t port, char *err, size_t errlen)
+{
+    (void)address, (void)port;
+    snprintf(err, errlen, NO_ENET);
+    return NULL;
+}
+
+#endif
 
 bool net_parse_address(const char *text, char *host, size_t hostlen, uint16_t *port, uint16_t default_port)
 {

@@ -45,9 +45,10 @@ static struct {
 
 static void set_error(const char *l1, const char *l2, const char *l3)
 {
-    snprintf(P.error[0], sizeof P.error[0], "%s", l1);
-    snprintf(P.error[1], sizeof P.error[1], "%s", l2);
-    snprintf(P.error[2], sizeof P.error[2], "%s", l3);
+    /* longer lines are cut to the panel's width */
+    SDL_strlcpy(P.error[0], l1, sizeof P.error[0]);
+    SDL_strlcpy(P.error[1], l2, sizeof P.error[1]);
+    SDL_strlcpy(P.error[2], l3, sizeof P.error[2]);
     for (int i = 0; i < 3; i++) P.error_lines[i] = P.error[i];
     P.has_error = true;
 }
