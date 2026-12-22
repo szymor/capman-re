@@ -125,8 +125,8 @@ static void handle_keys(Panel *p)
         }
     }
     if (p->type == PANEL_QUIT) {
-        if (key_pressed(SDL_SCANCODE_Y)) panel_close(p, true);
-        else if (key_pressed(SDL_SCANCODE_N)) panel_close(p, false);
+        if (key_pressed(SDL_SCANCODE_Y) || pad_accept_pressed()) panel_close(p, true); /* gamepad: A yes, B no */
+        else if (key_pressed(SDL_SCANCODE_N) || pad_back_pressed()) panel_close(p, false);
     }
 }
 

@@ -281,6 +281,5 @@ Picking up anything in 4..9 except health replaces the previous special (seconda
 
 ## Open questions
 
-- Not yet compared under wine: dynamite and nuke blast sizes, bug weapons.
-- The player 'born' animation frames (assumed 0..3 from the sheet) and the dynamite bang position (x−20, y−20) were read from partly garbled decompiler output.
+None left from the comparison. Checked under wine since: dynamite and nuke blast areas and fuses, bug weapons, the player's 'born' frames (0..3 at 8 fps) and the dynamite bang position (x−20, y−20), which had been read from partly garbled decompiler output.
 

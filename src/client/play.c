@@ -159,8 +159,14 @@ static uint8_t read_keys(int p)
 {
     static const uint8_t BITS[ACT_COUNT] = { IN_UP, IN_DOWN, IN_LEFT, IN_RIGHT, IN_FIRE, IN_DROP };
     uint8_t in = 0;
+    const Settings *s = &g_settings;
     for (int a = 0; a < ACT_COUNT; a++)
-        if (key_down(g_settings.keys[p][a])) in |= BITS[a];
+        if (key_down(s->keys[p][a]) || pad_button_down(s->pad[p], s->pad_buttons[p][a])) in |= BITS[a];
+    if (s->pad_stick[p]) {
+        int d = pad_stick_dirs(s->pad[p]);
+        for (int a = 0; a < 4; a++)
+            if (d & 1 << a) in |= BITS[a];
+    }
     return in;
 }
 
@@ -267,6 +273,7 @@ PlayResult play_frame(float dt, int *top_ten)
         return PLAY_TO_MENU;
     }
     const View *latest = netclient_latest(&P.net);
+    input_set_pad_nav(PAD_NAV_MENU);
     if (!P.net.have_level || !latest) return lobby_frame(dt);
 
     uint8_t in[NET_MAX_LOCAL] = { 0 };
@@ -312,6 +319,8 @@ PlayResult play_frame(float dt, int *top_ten)
     if (P.opt.autoplay && P.panel.open && !P.panel.closing && P.panel.type != PANEL_PAUSE && P.panel.type != PANEL_QUIT)
         panel_close(&P.panel, false);
 
+    /* gamepad buttons are for playing unless a panel is up */
+    input_set_pad_nav(P.panel.open ? PAD_NAV_MENU : PAD_NAV_PLAYING);
     video_begin_frame();
     const View *v = netclient_view(&P.net, SDL_GetTicksNS());
     /* State_PauseMenu: the game stands still behind a panel, except in network games, where

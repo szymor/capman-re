@@ -25,6 +25,11 @@ typedef struct BestScore {
 typedef struct Settings {
     int sound_volume, music_volume; /* 0..100 */
     SDL_Scancode keys[2][ACT_COUNT];
+    /* gamepads (new): which one each player uses (1..PAD_MAX, 0 none), its buttons
+     * (SDL_GamepadButton, PAD_BTN_LT/RT or PAD_BTN_NONE) and whether the left stick moves */
+    int pad[2];
+    int pad_buttons[2][ACT_COUNT];
+    bool pad_stick[2];
     bool blood;
     char names[2][NAME_MAX_LEN + 1];
     int filter;

@@ -15,7 +15,9 @@
  *        every ms milliseconds, as dir/recNNNNNN.bmp named by the time), CAPMAN_JOIN=host[:port] (join that
  *        game at once), CAPMAN_HOST=port (create a network game at once),
  *        CAPMAN_KEYS="ms key, ms +key, ms -key, ..." (scripted keys: tap, hold, release, at ms
- *        after the start; SDL key names such as Return, Right, Escape). */
+ *        after the start; SDL key names such as Return, Right, Escape),
+ *        CAPMAN_PAD="ms button, ms +button, ms -button, ms axis=value, ..." (a virtual gamepad with
+ *        scripted buttons and axes; SDL names such as a, b, start, dpup, leftx, lefttrigger). */
 #include "client/audio.h"
 #include "client/font.h"
 #include "client/input.h"
@@ -40,21 +42,64 @@ static Screen g_screen;
 static PlayOptions g_play;
 static char g_custom[1024];
 
-/* CAPMAN_KEYS: scripted key events for tests. */
+/* CAPMAN_KEYS and CAPMAN_PAD: scripted key and virtual gamepad events for tests. */
+typedef enum { STEP_KEY, STEP_BUTTON, STEP_AXIS } StepKind;
 typedef struct KeyStep {
     uint64_t ms;
-    SDL_Scancode sc;
-    bool down;
+    StepKind kind;
+    int code; /* scancode, gamepad button or axis */
+    int value; /* down (0/1) or axis value */
 } KeyStep;
 static KeyStep g_steps[256];
 static int g_step_count, g_step_next;
+static SDL_Joystick *g_vpad;
 
-static void add_step(uint64_t ms, SDL_Scancode sc, bool down)
+static void add_event(uint64_t ms, StepKind kind, int code, int value)
 {
     if (g_step_count == (int)SDL_arraysize(g_steps)) return;
     int i = g_step_count++;
     while (i > 0 && g_steps[i - 1].ms > ms) g_steps[i] = g_steps[i - 1], i--; /* keep them in time order */
-    g_steps[i] = (KeyStep){ ms, sc, down };
+    g_steps[i] = (KeyStep){ ms, kind, code, value };
+}
+
+static void add_step(uint64_t ms, SDL_Scancode sc, bool down) { add_event(ms, STEP_KEY, sc, down); }
+
+static void parse_pad(const char *script)
+{
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    desc.name = "Capman test gamepad";
+    SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+    g_vpad = id ? SDL_OpenJoystick(id) : NULL;
+    if (!g_vpad) {
+        SDL_Log("CAPMAN_PAD: %s", SDL_GetError());
+        return;
+    }
+    char buf[2048];
+    SDL_strlcpy(buf, script, sizeof buf);
+    char *save = NULL;
+    for (char *item = SDL_strtok_r(buf, ",", &save); item; item = SDL_strtok_r(NULL, ",", &save)) {
+        char name[64];
+        unsigned long ms;
+        int value;
+        if (SDL_sscanf(item, " %lu %63[^=, ]=%d", &ms, name, &value) == 3) {
+            SDL_GamepadAxis a = SDL_GetGamepadAxisFromString(name);
+            if (a != SDL_GAMEPAD_AXIS_INVALID) add_event(ms, STEP_AXIS, a, value);
+            continue;
+        }
+        if (SDL_sscanf(item, " %lu %63s", &ms, name) != 2) continue;
+        char *n = name + (name[0] == '+' || name[0] == '-');
+        SDL_GamepadButton b = SDL_GetGamepadButtonFromString(n);
+        if (b == SDL_GAMEPAD_BUTTON_INVALID) {
+            SDL_Log("CAPMAN_PAD: unknown button %s", n);
+            continue;
+        }
+        if (name[0] != '-') add_event(ms, STEP_BUTTON, b, 1);
+        if (name[0] != '+') add_event(ms + (name[0] == '-' ? 0 : 50), STEP_BUTTON, b, 0);
+    }
 }
 
 static void parse_keys(const char *script)
@@ -82,11 +127,19 @@ static void push_steps(void)
 {
     while (g_step_next < g_step_count && g_steps[g_step_next].ms <= SDL_GetTicks()) {
         const KeyStep *k = &g_steps[g_step_next++];
+        if (k->kind == STEP_BUTTON) {
+            if (g_vpad) SDL_SetJoystickVirtualButton(g_vpad, k->code, k->value != 0);
+            continue;
+        }
+        if (k->kind == STEP_AXIS) {
+            if (g_vpad) SDL_SetJoystickVirtualAxis(g_vpad, k->code, (Sint16)SDL_clamp(k->value, -32768, 32767));
+            continue;
+        }
         SDL_Event ev = { 0 };
-        ev.type = k->down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-        ev.key.scancode = k->sc;
-        ev.key.key = SDL_GetKeyFromScancode(k->sc, SDL_KMOD_NONE, false);
-        ev.key.down = k->down;
+        ev.type = k->value ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        ev.key.scancode = (SDL_Scancode)k->code;
+        ev.key.key = SDL_GetKeyFromScancode((SDL_Scancode)k->code, SDL_KMOD_NONE, false);
+        ev.key.down = k->value != 0;
         SDL_PushEvent(&ev);
     }
 }
@@ -165,6 +218,7 @@ int main(int argc, char **argv)
         SDL_Log("SDL_Init: %s", SDL_GetError());
         return 1;
     }
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) SDL_Log("no gamepads: %s", SDL_GetError()); /* opened as they connect */
     if (!paths_init()) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Capman", "Cannot find the assets directory.", NULL);
         return 1;
@@ -190,6 +244,7 @@ int main(int argc, char **argv)
                             autoplay, NULL, 0 };
     g_screen = SCREEN_QUIT; /* nothing to leave yet */
     if ((env = SDL_getenv("CAPMAN_KEYS"))) parse_keys(env);
+    if ((env = SDL_getenv("CAPMAN_PAD"))) parse_pad(env);
     const char *start = SDL_getenv("CAPMAN_SCREEN");
     const char *join = SDL_getenv("CAPMAN_JOIN");
     uint16_t join_port;
@@ -298,6 +353,8 @@ int main(int argc, char **argv)
 
     settings_save();
     audio_shutdown();
+    input_shutdown();
+    if (g_vpad) SDL_CloseJoystick(g_vpad);
     font_free(&g_font);
     ui_shutdown();
     render_shutdown();

@@ -1,5 +1,7 @@
 #include "client/settings.h"
 
+#include "client/input.h"
+
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,6 +19,14 @@ void settings_defaults(Settings *s)
     s->sound_volume = 100;
     s->music_volume = 20;
     memcpy(s->keys, KEYS, sizeof KEYS);
+    static const int BUTTONS[ACT_COUNT] = { SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+                                            SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
+                                            SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST };
+    for (int p = 0; p < 2; p++) {
+        s->pad[p] = p + 1;
+        memcpy(s->pad_buttons[p], BUTTONS, sizeof BUTTONS);
+        s->pad_stick[p] = true;
+    }
     s->blood = true;
     strcpy(s->names[0], "CAPMAN1");
     strcpy(s->names[1], "CAPMAN2");
@@ -31,6 +41,23 @@ void settings_defaults(Settings *s)
 }
 
 static const char *const ACT_NAMES[ACT_COUNT] = { "up", "down", "left", "right", "fire", "special" };
+
+/* Gamepad buttons in the file: SDL's names ("a", "dpup", ...), plus the triggers. */
+static const char *button_to_string(int b)
+{
+    if (b == PAD_BTN_LT) return "lefttrigger";
+    if (b == PAD_BTN_RT) return "righttrigger";
+    const char *n = b >= 0 && b < SDL_GAMEPAD_BUTTON_COUNT ? SDL_GetGamepadStringForButton((SDL_GamepadButton)b) : NULL;
+    return n ? n : "none";
+}
+
+static int button_from_string(const char *s)
+{
+    if (!strcmp(s, "lefttrigger")) return PAD_BTN_LT;
+    if (!strcmp(s, "righttrigger")) return PAD_BTN_RT;
+    SDL_GamepadButton b = SDL_GetGamepadButtonFromString(s);
+    return b == SDL_GAMEPAD_BUTTON_INVALID ? PAD_BTN_NONE : (int)b;
+}
 
 static char *settings_path(void)
 {
@@ -87,15 +114,22 @@ static void parse_line(Settings *s, char *line, int *best_rows)
             copy_name(b->name, val + n);
         }
     } else {
-        for (int p = 0; p < 2; p++)
+        for (int p = 0; p < 2; p++) {
+            char name[40];
+            snprintf(name, sizeof name, "player%d_pad", p + 1);
+            if (!strcmp(key, name)) s->pad[p] = SDL_clamp(v, 0, PAD_MAX);
+            snprintf(name, sizeof name, "player%d_pad_stick", p + 1);
+            if (!strcmp(key, name)) s->pad_stick[p] = v != 0;
             for (int a = 0; a < ACT_COUNT; a++) {
-                char name[32];
                 snprintf(name, sizeof name, "player%d_%s", p + 1, ACT_NAMES[a]);
                 if (!strcmp(key, name)) {
                     SDL_Scancode sc = SDL_GetScancodeFromName(val);
                     if (sc != SDL_SCANCODE_UNKNOWN) s->keys[p][a] = sc;
                 }
+                snprintf(name, sizeof name, "player%d_pad_%s", p + 1, ACT_NAMES[a]);
+                if (!strcmp(key, name)) s->pad_buttons[p][a] = button_from_string(val);
             }
+        }
     }
 }
 
@@ -124,6 +158,11 @@ bool settings_save(void)
     for (int p = 0; p < 2; p++)
         for (int a = 0; a < ACT_COUNT; a++)
             fprintf(f, "player%d_%s = %s\n", p + 1, ACT_NAMES[a], SDL_GetScancodeName(s->keys[p][a]));
+    for (int p = 0; p < 2; p++) {
+        fprintf(f, "player%d_pad = %d\nplayer%d_pad_stick = %d\n", p + 1, s->pad[p], p + 1, s->pad_stick[p]);
+        for (int a = 0; a < ACT_COUNT; a++)
+            fprintf(f, "player%d_pad_%s = %s\n", p + 1, ACT_NAMES[a], button_to_string(s->pad_buttons[p][a]));
+    }
     fprintf(f, "net_mode = %d\nnet_local_players = %d\nnet_game_name = %s\n", s->net_mode, s->net_local_players,
             s->net_game_name);
     fprintf(f, "net_address = %s\nnet_port = %d\nnet_bugs = %d\nnet_dm_minutes = %d\n", s->net_address, s->net_port,

@@ -153,6 +153,12 @@ static void draw_preview(int cx, int y)
 
 /* ---- pages ---------------------------------------------------------------------------- */
 
+/* the controls pages: key and gamepad columns, rows 6 and 7 choose the gamepad and stick */
+#define KEY_X       205
+#define PAD_X       355
+#define ROW_PAD     6
+#define ROW_STICK   7
+
 static void text(int x, int y, const char *s) { font_draw(&g_font, x, y, s, true); }
 
 static void esc_line(void) { text(M.box_w / 2 - 65, M.box_h - 19, "ESC GOES BACK"); }
@@ -167,7 +173,7 @@ static void build_page(int page)
     case PAGE_NEW_GAME: w = 400, h = 220; break;
     case PAGE_OPTIONS: w = 340, h = 310; break; /* one row more than the original */
     case PAGE_KEYS1:
-    case PAGE_KEYS2: w = 340, h = 280; break;
+    case PAGE_KEYS2: w = 520, h = 350; break; /* wider and taller than the original: gamepads */
     case PAGE_CUSTOM:
     case PAGE_GAMES: w = 270, h = 500, M.target_y = 50; break;
     case PAGE_MULTI: w = 400, h = 380; break;
@@ -231,16 +237,20 @@ static void build_page(int page)
         break;
     case PAGE_KEYS1:
     case PAGE_KEYS2:
-        c->count = 5, c->top = 205;
+        c->count = 7, c->top = 205;
         M.back_page = PAGE_OPTIONS;
         text(w / 2 - 85, 5, page == PAGE_KEYS1 ? "PLAYER 1 CONTROLS" : "PLAYER 2 CONTROLS");
         esc_line();
+        text(KEY_X, 34, "KEY");
+        text(PAD_X, 34, "GAMEPAD");
         text(70, 60, "MOVE UP:");
         text(70, 90, "MOVE DOWN:");
         text(70, 120, "MOVE LEFT:");
         text(70, 150, "MOVE RIGHT:");
         text(70, 180, "FIRE:");
         text(70, 210, "USE SPECIAL:");
+        text(70, 240, "GAMEPAD:");
+        text(70, 270, "LEFT STICK:");
         break;
     case PAGE_MULTI:
         c->count = 8, c->top = 205;
@@ -367,9 +377,18 @@ static void draw_values(void)
         break;
     case PAGE_KEYS1:
     case PAGE_KEYS2: {
+        const Settings *st = &g_settings;
         int p = M.page - PAGE_KEYS1;
-        framebox_clear(&M.box, 190, 60, 315, 230);
-        for (int a = 0; a < ACT_COUNT; a++) text(190, 60 + a * 30, key_name(g_settings.keys[p][a]));
+        framebox_clear(&M.box, KEY_X, 60, M.box_w - 24, 296);
+        framebox_clear(&M.box, 24, 296, M.box_w - 24, 322); /* the binding hint */
+        for (int a = 0; a < ACT_COUNT; a++) {
+            text(KEY_X, 60 + a * 30, key_name(st->keys[p][a]));
+            text(PAD_X, 60 + a * 30, st->pad[p] ? pad_button_name(st->pad_buttons[p][a]) : "-");
+        }
+        if (st->pad[p]) snprintf(buf, sizeof buf, "%d%s", st->pad[p], pad_connected(st->pad[p]) ? "" : " - NOT CONNECTED");
+        text(KEY_X, 240, st->pad[p] ? buf : "NONE");
+        text(KEY_X, 270, st->pad_stick[p] ? "MOVES" : "OFF  ");
+        if (M.mode == MODE_EDIT) text(M.box_w / 2 - 155, 300, "PRESS A KEY OR A GAMEPAD BUTTON");
         break;
     }
     case PAGE_MULTI: {
@@ -497,6 +516,12 @@ static void change_value(int dir)
         }
         return;
     }
+    if ((M.page == PAGE_KEYS1 || M.page == PAGE_KEYS2) && M.mode != MODE_EDIT) {
+        int p = M.page - PAGE_KEYS1;
+        if (M.cursor.index == ROW_PAD) s->pad[p] = (s->pad[p] + PAD_MAX + 1 + dir) % (PAD_MAX + 1);
+        if (M.cursor.index == ROW_STICK) s->pad_stick[p] = !s->pad_stick[p];
+        return;
+    }
     if (M.page != PAGE_OPTIONS) return;
     switch (M.cursor.index) {
     case 0:
@@ -609,8 +634,12 @@ static void select_item(void)
     case PAGE_KEYS1:
     case PAGE_KEYS2:
         if (M.mode == MODE_EDIT) break;
-        c->target_x = 260;
-        M.mode = MODE_EDIT; /* the next key pressed is the new one */
+        if (c->index >= ROW_PAD) {
+            change_value(1);
+            break;
+        }
+        c->target_x = KEY_X - 30;
+        M.mode = MODE_EDIT; /* the next key or button pressed is the new one */
         break;
     case PAGE_CUSTOM:
         if (c->index < 0 || c->index >= M.level_count) break;
@@ -660,6 +689,13 @@ static void handle_keys(void)
 
     /* waiting for a key to bind (Menu_DrawPlayer1Keys) */
     if ((M.page == PAGE_KEYS1 || M.page == PAGE_KEYS2) && M.mode == MODE_EDIT) {
+        int pad, button;
+        if (pad_first_pressed(&pad, &button)) { /* Start cancels: it is the pause button */
+            if (button != SDL_GAMEPAD_BUTTON_START) s->pad_buttons[M.page - PAGE_KEYS1][M.cursor.index] = button;
+            M.cursor.target_x = 80;
+            M.mode = MODE_IDLE;
+            return;
+        }
         SDL_Scancode sc = input_first_pressed();
         if (sc == SDL_SCANCODE_ESCAPE) {
             M.cursor.target_x = 80;
@@ -723,6 +759,7 @@ static void handle_keys(void)
 bool menu_open(int top_ten)
 {
     memset(&M, 0, sizeof M);
+    input_set_pad_nav(PAD_NAV_MENU);
     if (!image_load(&M.tiles, asset_path("gfx/tiles.png"))) return false;
     cursor_init(&M.cursor);
     M.top_ten = top_ten;
