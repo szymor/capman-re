@@ -53,7 +53,7 @@ Read in one block into the level object at `this+0x0C` (`FUN_0040be50`).
 
 | offset | type | meaning |
 |---|---|---|
-| 0 | `u8 tiles[24][21]` | row-major, 21 columns × 24 rows of 24×24 px (504×576 px) |
+| 0 | `u8 tiles[24][21]` | row-major, 21 columns × 24 rows of 24×24 px (504×576 px, drawn at screen (280, 10) in 800×600) |
 | 504 | `i32 x, y` × 4 | player start cells, players 1–4 |
 | 536 | `i32 x, y` | bug nest cell (where bugs are born) |
 | 544 | `i32 x, y` × 4 | bonus spawn cells; every 2000 ms a random one gets a random bonus of 9 types (`FUN_0040c240`) |
@@ -103,4 +103,4 @@ map:
 - Each map row is wrapped in `|…|`, so trailing spaces survive editors. There must be exactly `rows` rows of `columns` characters.
 - Cells: ` ` empty floor, `.` capsule, `m` mine, box-drawing characters for exact wall pieces, and `#` for a wall auto-tiled from its four neighbours (convenient for new levels).
 - Coordinates are `x,y` cells, origin top-left. `0,0` means unused.
-- Maximum size: 53 columns × 28 rows (see PLAN.md, Layout). Smaller levels are drawn centred.
+- Maximum size: see PLAN.md, Layout (pending). Smaller levels are drawn centred.
