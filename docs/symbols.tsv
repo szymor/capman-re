@@ -1,0 +1,72 @@
+# Capman.exe symbols: address<TAB>kind (f=function, l=label)<TAB>name[<TAB>comment]
+# Applied by tools/ghidra/export.sh. Keep sorted by address within each section.
+# ---- functions
+401020	f	Projectile_ctor
+4011d0	f	DD_CreateSurface16
+401280	f	Gfx_LoadByName	load a graphs.dat entry by name into a new surface
+401670	f	Gfx_LoadByIndex	load a graphs.dat entry by index into a new surface
+4019f0	f	DD_LoadPalette	palette.dat (8-bit mode)
+401b30	f	DD_SetColorKey
+401bf0	f	Bug_ctor	(level, type 0..2, id); armed boss if type == level wall colour
+402360	f	Bug_Update
+402560	f	Bug_RandomDecisions	random turn wish every >=2 s; armed bugs start/stop firing
+4026d0	f	Bug_TryTurn	turn into wished direction (+0x3fc) if the cells are free
+403260	f	Bug_Draw
+406700	f	Sprite_ctor
+406730	f	Sprite_ctor2
+406760	f	Sprite_dtor
+406780	f	Sprite_Update	move by dir/speed*dt, wrap at bounds, advance animation
+406920	f	Sprite_Draw
+406b20	f	Sprite_SetSurface
+406b30	f	Sprite_Init	(w, h, anim 0 definition); active = visible = 1
+406bb0	f	Sprite_SetAnim
+406be0	f	Sprite_DefineAnim
+406c90	f	Sprite_SetBounds
+406cf0	f	Sprite_Nudge	move dist px in direction
+406d30	f	RectOverlap
+406de0	f	Sprite_GetAnim
+406e10	f	Font_ctor
+406ed0	f	Font_Draw
+409050	f	DD_Init	(width, height)
+409280	f	WinMain
+4097a0	f	State_MainMenu
+4097c0	f	State_PauseMenu
+409a00	f	Game_Frame
+40a240	f	Level_Complete
+40b3a0	f	RandRange	rand() % (hi-lo+1) + lo, inclusive
+40bf50	f	Level_Start	(level, path, load?, wallColour, withBugs)
+40be50	f	Level_LoadFile
+40c200	f	Level_Update
+40c5c0	f	Level_Draw
+40c7e0	f	Level_IsWallAtPixel	1 if the cell under (px,py) is a wall (not 0x00/0x10/0x14)
+40c8e0	f	Level_GetBugNest
+40c900	f	Level_GetPlayerStart
+40c930	f	Level_CellToPixel
+40c970	f	Level_PixelToCell
+40cbf0	f	Level_GetBonusSpawn
+417900	f	Timer_Tick	returns dt in seconds
+418490	f	Input_ReadKeyboard
+41a10a	f	rand	MSVC LCG: seed = seed*214013 + 2531011; return (seed >> 16) & 0x7fff
+# ---- globals
+428930	l	g_randSeed
+4297f0	l	g_gameMode	0 single, 1 two players local, 2 deathmatch (net), 3 eatmatch (net)?
+4297f4	l	g_bugs
+429854	l	g_state
+429858	l	g_effects	10 slots
+429570	l	g_keys	DirectInput keyboard state [256]
+429560	l	g_playLeft
+429564	l	g_playTop
+429568	l	g_playRight
+42956c	l	g_playBottom
+429670	l	g_projectiles	50 slots
+429880	l	g_players	4 slots
+4298c4	l	g_level
+4298c8	l	g_font
+4298d0	l	g_net	network session (NULL when not networked)
+4298e8	l	g_intro
+4298f4	l	g_noSound
+4298f8	l	g_force8bit
+429918	l	g_dt
+4297c8	l	g_timer
+422268	l	DIR_X	int[32], 16.16 sin
+4222e8	l	DIR_Y	int[32], 16.16 -cos
