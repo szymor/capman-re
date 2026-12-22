@@ -23,6 +23,7 @@ static MIX_Mixer *g_mixer;
 static MIX_Audio *g_sounds[SND_COUNT];
 static MIX_Track *g_channels[CHANNELS];
 static int g_channel_sound[CHANNELS];
+static float g_channel_gain[CHANNELS]; /* the playing sound's own gain, before the sound volume */
 static MIX_Track *g_music_track;
 static MIX_Audio *g_music;
 static int g_music_id = -1;
@@ -48,8 +49,8 @@ bool audio_init(void)
     }
     for (int i = 0; i < CHANNELS; i++) {
         g_channels[i] = MIX_CreateTrack(g_mixer);
-        MIX_TagTrack(g_channels[i], "sfx");
         g_channel_sound[i] = -1;
+        g_channel_gain[i] = 1.0f;
     }
     g_music_track = MIX_CreateTrack(g_mixer);
     audio_set_sound_volume(g_sound_volume);
@@ -69,7 +70,8 @@ void audio_play_ex(SoundId id, int ch, float gain)
 {
     if (!g_mixer || id < 0 || id >= SND_COUNT || !g_sounds[id] || ch < 0 || ch >= CHANNELS) return;
     MIX_SetTrackAudio(g_channels[ch], g_sounds[id]);
-    MIX_SetTrackGain(g_channels[ch], gain);
+    g_channel_gain[ch] = gain;
+    MIX_SetTrackGain(g_channels[ch], gain * g_sound_volume / VOLUME_MAX);
     MIX_PlayTrack(g_channels[ch], 0);
     g_channel_sound[ch] = id;
 }
@@ -115,10 +117,15 @@ void audio_music_stop(void)
     g_music_id = -1;
 }
 
+/* Each channel's gain is the sound's own gain times the sound volume. (Not MIX_SetTagGain:
+ * that overwrites every tagged track's gain, and with it the intro's per-play volumes.) */
 void audio_set_sound_volume(int v)
 {
-    g_sound_volume = SDL_clamp(v, 0, VOLUME_MAX);
-    if (g_mixer) MIX_SetTagGain(g_mixer, "sfx", (float)g_sound_volume / VOLUME_MAX);
+    v = SDL_clamp(v, 0, VOLUME_MAX);
+    if (v == g_sound_volume) return; /* called every frame */
+    g_sound_volume = v;
+    if (!g_mixer) return;
+    for (int ch = 0; ch < CHANNELS; ch++) MIX_SetTrackGain(g_channels[ch], g_channel_gain[ch] * v / VOLUME_MAX);
 }
 
 void audio_set_music_volume(int v)
