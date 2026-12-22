@@ -219,12 +219,18 @@ static void draw_status(const View *v, const Roster *ro, const Font *font, int i
 }
 
 /* Level_Draw 0x40c5c0 and Game_Frame 0x409a00 */
-void render_game(const View *v, const Roster *ro, const Font *font)
+void render_game(const View *v, const Roster *ro, const Font *font, bool frozen)
 {
     int pw = g_level.w * TILE_SIZE, ph = g_level.h * TILE_SIZE;
+    View still;
+    if (frozen) { /* the level surface is blitted directly, without Level_Draw's shake */
+        still = *v;
+        still.shake_x = still.shake_y = 0;
+        v = &still;
+    }
     video_blit(&g_layer, 0, 0, pw, ph, g_level_x + v->shake_x, g_level_y + v->shake_y);
 
-    for (int i = 0; i < SIM_BONUS_SLOTS; i++) {
+    for (int i = 0; i < SIM_BONUS_SLOTS && !frozen; i++) { /* Level_Draw draws the bonuses */
         if (!v->bonus[i]) continue;
         video_blit(&g_sheets[SHEET_WEAPONS], (v->bonus[i] - 1) * 24, 96, 24, 24,
                    g_level.bonus_spawn[i].x * TILE_SIZE + g_level_x, g_level.bonus_spawn[i].y * TILE_SIZE + g_level_y);
@@ -232,13 +238,18 @@ void render_game(const View *v, const Roster *ro, const Font *font)
 
     /* sprites are clipped to the play bounds, 5 px inside the playfield */
     video_set_clip(g_level_x + 5 + v->shake_x, g_level_y + 5 + v->shake_y, pw - 10, ph - 10);
-    for (int i = 0; i < v->sprite_count; i++) draw_sprite(v, &v->sprites[i]);
+    for (int i = 0; i < v->sprite_count; i++) {
+        const ViewSprite *sp = &v->sprites[i];
+        /* frozen: no thrown dynamite, flying blood, explosions or smoke */
+        if (frozen && (sp->id < ID_PLAYER || sp->id >= ID_EFFECT)) continue;
+        draw_sprite(v, sp);
+    }
     video_set_clip(0, 0, 0, 0);
 
     for (int i = 0; i < SIM_MAX_PLAYERS; i++)
         if (v->players[i].present) draw_status(v, ro, font, i);
 
     const char *line = "V 1.01";
-    if (g_message[0] && SDL_GetTicks() < g_message_until) line = g_message;
+    if (g_message[0] && SDL_GetTicks() < g_message_until && !frozen) line = g_message; /* State_PauseMenu: version only */
     font_draw(font, 10, 585, line, true);
 }

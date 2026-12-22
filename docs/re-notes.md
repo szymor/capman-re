@@ -272,9 +272,12 @@ Picking up anything in 4..9 except health replaces the previous special (seconda
 - **HUD boxes** (`DrawFrameBox` 0x40b830, `CreateFrameBox` with param 3 = 0): whole wall pieces scaled 24→12 by a stretch Blt, which samples source pixels 0, 2, 4, …
 - **WinMain** polls `PeekMessage` and runs frames only while the active flag 0x427108 (from `WM_ACTIVATEAPP`) is set. The `-ForceNoSound` and `-Force8Bit` command-line switches exist.
 - **Measured speeds:** player 100 px/s, bugs 60 px/s, armed bug ≈115 px/s.
+- **Frozen game behind a panel** (`State_PauseMenu` 0x4097c0): when not networked, or for the summary panel 0x13, it clears the screen, blits `g_sfcLevel` at 280,10 (no shake, no bonuses, which `Level_Draw` would add), then `Player_Draw` and `Bug_Draw` (each with its weapon's bullets), and "V 1.01" on the bottom line. Projectiles, blood, explosions and smoke are not drawn. In a network game the other panels run `Game_Frame` behind them.
+- **Level complete** (panel 0x13): Enter continues; a custom level starts again with a new random wall colour. **Game over:** the panel opens when the last player's death animation ends; with no best score, Enter returns to the main menu. A blood decal that lands in the same frame may or may not reach the level first, as frame timing decides.
+- **Panel border colour:** `RandRange(0,2)` over the three wall colours (yellow, red, blue).
 
 ## Open questions
 
-- Not yet compared under wine: bullet ranges, bonus timings, level-complete and game-over flows.
+- Not yet compared under wine: bullet ranges, bonus timings.
 - The player 'born' animation frames (assumed 0..3 from the sheet) and the dynamite bang position (x−20, y−20) were read from partly garbled decompiler output.
 

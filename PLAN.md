@@ -72,7 +72,10 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
 - **Speeds** (measured from recordings): player 100 px/s, bug 60 px/s, armed bug ≈117 px/s. The port uses 100, 60 and 115.
 - **Sanitizers:** the ASan+UBSan client plays levels 1, 9, 17, 25 and 32, the three new levels in hotseat, and a two-client network deathmatch against an ASan server, with no errors. The only report is a 232-byte leak inside SDL's video/audio start-up. `test_sim` plays all 36 levels in all modes under the sanitizers.
 
-Not compared: later game events (level complete, game over, bonuses, weapons) frame by frame.
+- **Level complete and game over** (two test levels made for this, played the same way in both under scripted keys): the text, layout and flow match. Level complete shows "<name> / COMPLETED! / PRESS ENTER TO CONTINUE" over the frozen game, and Enter restarts a custom level with a new wall colour, keeping score and lives. Game over appears about 0.7 s after the last death starts, and with a score too low for the best scores, Enter goes straight back to the main menu. Death and respawn timing match within a frame of the recording. Behind a frozen panel the original (`State_PauseMenu` 0x4097c0) draws only the level, players and bugs with their bullets, without shake, bonuses, explosions, smoke, blood or messages; the port drew everything. **Fixed.** Panel border colours are random in both (`RandRange(0,2)`).
+- **Test hooks:** `CAPMAN_KEYS="ms key, ms +key, ms -key"` plays SDL key events at set times (a bare name is a 50 ms tap). `CAPMAN_RECORD=ms` with `CAPMAN_SCREENSHOT_DIR` saves a BMP frame every ms milliseconds.
+
+Not compared: bonuses and weapons frame by frame.
 
 ## Layout
 ```

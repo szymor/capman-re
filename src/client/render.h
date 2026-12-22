@@ -14,7 +14,9 @@ void render_shutdown(void);
 void render_level_start(const ViewLevel *lv);
 /* Apply events to the level layer and start sounds and messages (not for a replay). */
 void render_events(const GameEvent *events, int n, bool replay);
-void render_game(const View *v, const Roster *ro, const Font *font);
+/* frozen: the game stands still behind a panel; like State_PauseMenu 0x4097c0, draw only the
+ * level (no shake, no bonuses), the players and the bugs with their bullets. */
+void render_game(const View *v, const Roster *ro, const Font *font, bool frozen);
 /* Canvas x of the middle of the level. */
 int render_level_center_x(void);
 /* Show a message on the bottom line for 3 s. */

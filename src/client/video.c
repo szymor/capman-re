@@ -236,7 +236,8 @@ bool video_save_screenshot(const char *path)
 {
     SDL_Surface *s = SDL_RenderReadPixels(g_renderer, NULL);
     if (!s) return false;
-    bool ok = SDL_SavePNG(s, path);
+    size_t n = SDL_strlen(path);
+    bool ok = n > 4 && SDL_strcasecmp(path + n - 4, ".bmp") == 0 ? SDL_SaveBMP(s, path) : SDL_SavePNG(s, path);
     SDL_DestroySurface(s);
     return ok;
 }

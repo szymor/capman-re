@@ -11,8 +11,11 @@
  *        completro|n (start there; n = menu page), CAPMAN_SCREENSHOT=file.png and
  *        CAPMAN_SCREENSHOT_AT=n (in a game: server frames, elsewhere and in the lobby: drawn frames),
  *        CAPMAN_SCREENSHOT_MS=n (instead: n ms after the start),
- *        CAPMAN_SCREENSHOT_DIR=dir (F12 saves dir/shotNN.png), CAPMAN_JOIN=host[:port] (join that
- *        game at once), CAPMAN_HOST=port (create a network game at once). */
+ *        CAPMAN_SCREENSHOT_DIR=dir (F12 saves dir/shotNN.png; with CAPMAN_RECORD=ms also a frame
+ *        every ms milliseconds, as dir/recNNNNNN.bmp named by the time), CAPMAN_JOIN=host[:port] (join that
+ *        game at once), CAPMAN_HOST=port (create a network game at once),
+ *        CAPMAN_KEYS="ms key, ms +key, ms -key, ..." (scripted keys: tap, hold, release, at ms
+ *        after the start; SDL key names such as Return, Right, Escape). */
 #include "client/audio.h"
 #include "client/font.h"
 #include "client/input.h"
@@ -36,6 +39,56 @@ typedef enum Screen { SCREEN_INTRO, SCREEN_MENU, SCREEN_PLAY, SCREEN_COMPLETRO, 
 static Screen g_screen;
 static PlayOptions g_play;
 static char g_custom[1024];
+
+/* CAPMAN_KEYS: scripted key events for tests. */
+typedef struct KeyStep {
+    uint64_t ms;
+    SDL_Scancode sc;
+    bool down;
+} KeyStep;
+static KeyStep g_steps[256];
+static int g_step_count, g_step_next;
+
+static void add_step(uint64_t ms, SDL_Scancode sc, bool down)
+{
+    if (g_step_count == (int)SDL_arraysize(g_steps)) return;
+    int i = g_step_count++;
+    while (i > 0 && g_steps[i - 1].ms > ms) g_steps[i] = g_steps[i - 1], i--; /* keep them in time order */
+    g_steps[i] = (KeyStep){ ms, sc, down };
+}
+
+static void parse_keys(const char *script)
+{
+    char buf[2048];
+    SDL_strlcpy(buf, script, sizeof buf);
+    char *save = NULL;
+    for (char *item = SDL_strtok_r(buf, ",", &save); item; item = SDL_strtok_r(NULL, ",", &save)) {
+        char name[64];
+        unsigned long ms;
+        if (SDL_sscanf(item, " %lu %63s", &ms, name) != 2) continue;
+        char *key = name + (name[0] == '+' || name[0] == '-');
+        SDL_Scancode sc = SDL_GetScancodeFromName(key);
+        if (sc == SDL_SCANCODE_UNKNOWN) {
+            SDL_Log("CAPMAN_KEYS: unknown key %s", key);
+            continue;
+        }
+        if (name[0] != '-') add_step(ms, sc, true);
+        if (name[0] != '+') add_step(ms + (name[0] == '-' ? 0 : 50), sc, false);
+    }
+}
+
+static void push_steps(void)
+{
+    while (g_step_next < g_step_count && g_steps[g_step_next].ms <= SDL_GetTicks()) {
+        const KeyStep *k = &g_steps[g_step_next++];
+        SDL_Event ev = { 0 };
+        ev.type = k->down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        ev.key.scancode = k->sc;
+        ev.key.key = SDL_GetKeyFromScancode(k->sc, SDL_KMOD_NONE, false);
+        ev.key.down = k->down;
+        SDL_PushEvent(&ev);
+    }
+}
 static char g_address[ADDRESS_MAX];
 static int g_top_ten = -1; /* carried from a completed game through the completed screen */
 
@@ -135,6 +188,7 @@ int main(int argc, char **argv)
     g_play = (PlayOptions){ PLAY_LOCAL, players, first_level ? first_level : 1, g_custom[0] ? g_custom : NULL, seed,
                             autoplay, NULL, 0 };
     g_screen = SCREEN_QUIT; /* nothing to leave yet */
+    if ((env = SDL_getenv("CAPMAN_KEYS"))) parse_keys(env);
     const char *start = SDL_getenv("CAPMAN_SCREEN");
     const char *join = SDL_getenv("CAPMAN_JOIN");
     uint16_t join_port;
@@ -155,11 +209,14 @@ int main(int argc, char **argv)
     } else set_screen(SCREEN_INTRO, -1);
 
     const char *shot_dir = SDL_getenv("CAPMAN_SCREENSHOT_DIR");
+    long record_ms = (env = SDL_getenv("CAPMAN_RECORD")) ? SDL_atoi(env) : 0;
+    uint64_t next_record = 0;
     int shot_no = 0;
     Uint64 last = SDL_GetTicksNS();
     long frames = 0;
     while (g_screen != SCREEN_QUIT) {
         input_begin_frame();
+        push_steps();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT) set_screen(SCREEN_QUIT, -1);
@@ -218,6 +275,12 @@ int main(int argc, char **argv)
         if (g_screen == SCREEN_QUIT) break;
         video_end_frame();
         frames++;
+        if (shot_dir && record_ms > 0 && SDL_GetTicks() >= next_record) {
+            char path[1100];
+            snprintf(path, sizeof path, "%s/rec%06llu.bmp", shot_dir, (unsigned long long)SDL_GetTicks());
+            video_save_screenshot(path);
+            next_record = SDL_GetTicks() + (uint64_t)record_ms;
+        }
         if (shot_dir && key_pressed(SDL_SCANCODE_F12)) {
             char path[1100];
             snprintf(path, sizeof path, "%s/shot%02d.png", shot_dir, shot_no++);

@@ -314,8 +314,11 @@ PlayResult play_frame(float dt, int *top_ten)
 
     video_begin_frame();
     const View *v = netclient_view(&P.net, SDL_GetTicksNS());
-    if (v) render_game(v, &P.net.roster, &g_font);
-    if (P.network && netclient_is_host(&P.net)) font_draw(&g_font, 10, 570, "GAME HOST", true); /* Game_Frame */
+    /* State_PauseMenu: the game stands still behind a panel, except in network games, where
+     * only the summary stops it */
+    bool frozen = P.panel.open && (!P.network || P.panel.type == PANEL_LEVEL_COMPLETE);
+    if (v) render_game(v, &P.net.roster, &g_font, frozen);
+    if (P.network && netclient_is_host(&P.net) && !frozen) font_draw(&g_font, 10, 570, "GAME HOST", true); /* Game_Frame */
     if (P.panel.open) {
         PanelType type = P.panel.type;
         PanelResult r = panel_frame(&P.panel, dt);
