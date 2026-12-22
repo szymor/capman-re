@@ -37,8 +37,8 @@ Formats in `docs/formats.md`. `tools/convert_assets.py capman assets` produces `
 ### 2. Program structure
 Main loop, tick rate, state machine, RNG, classes and data structures, gameplay constants. Notes go in `docs/re-notes.md`.
 
-### 3. Platform layer (client)
-SDL3 window and renderer, present step with the scaling filters, input (rebindable keys, gamepad optional), SDL3_mixer audio, timing, file paths.
+### 3. Platform layer (client) ✅
+`src/client/`: video (1066×600 canvas render target; filters Sharp = sharp-bilinear, Pixel art = `SDL_SCALEMODE_PIXELART`, Integer, Smooth), input (scancode state with pressed/repeat edges), audio (SDL3_mixer; S3M through XMP; sound effects on the original's 8 channels, so a new sound cuts the previous one on its channel), bitmap font (port of `Font_Draw`), asset path lookup. PNGs load with SDL 3.4's `SDL_LoadPNG` (no SDL3_image). `src/sim/level.c` parses the text levels; `tests/test_level.c` checks all 33 against the original `.lev` files byte for byte. The client is a test bench for now (see `src/client/main.c`); test hooks: `CAPMAN_WINDOW=WxH`, `CAPMAN_FILTER=n`, `CAPMAN_LEVEL=n`, `CAPMAN_SCREENSHOT=file.png`. Gamepad support is not done.
 
 ### 4. Simulation library (`capman_sim`)
 Pure C game logic, deterministic fixed tick, no SDL video or audio: level, player, bugs, weapons, pickups, explosions, scoring, game modes (single, Deathmatch, Eatmatch).

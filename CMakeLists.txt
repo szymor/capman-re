@@ -1,0 +1,51 @@
+cmake_minimum_required(VERSION 3.20)
+project(capman VERSION 0.1.0 LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+
+option(CAPMAN_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+add_compile_options(-Wall -Wextra -Wshadow -Wstrict-prototypes -Wmissing-prototypes)
+if(CAPMAN_SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3>=3.4)
+pkg_check_modules(SDL3_MIXER REQUIRED IMPORTED_TARGET sdl3-mixer>=3.2)
+
+# Game logic: pure C, no SDL, shared by the client and the server.
+add_library(capman_sim STATIC
+    src/sim/level.c
+)
+target_include_directories(capman_sim PUBLIC src)
+
+# SDL3 client.
+add_executable(capman
+    src/client/main.c
+    src/client/video.c
+    src/client/input.c
+    src/client/audio.c
+    src/client/font.c
+    src/client/paths.c
+)
+target_link_libraries(capman PRIVATE capman_sim PkgConfig::SDL3 PkgConfig::SDL3_MIXER m)
+# Fallback asset location for running from the build tree.
+target_compile_definitions(capman PRIVATE CAPMAN_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
+
+# Tests.
+enable_testing()
+add_executable(test_level tests/test_level.c)
+target_link_libraries(test_level PRIVATE capman_sim)
+if(EXISTS ${CMAKE_SOURCE_DIR}/capman/levels)
+    add_test(NAME level COMMAND test_level ${CMAKE_SOURCE_DIR}/assets/levels ${CMAKE_SOURCE_DIR}/capman)
+else()
+    add_test(NAME level COMMAND test_level ${CMAKE_SOURCE_DIR}/assets/levels)
+endif()
