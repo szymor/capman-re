@@ -75,7 +75,17 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
 - **Level complete and game over** (two test levels made for this, played the same way in both under scripted keys): the text, layout and flow match. Level complete shows "<name> / COMPLETED! / PRESS ENTER TO CONTINUE" over the frozen game, and Enter restarts a custom level with a new wall colour, keeping score and lives. Game over appears about 0.7 s after the last death starts, and with a score too low for the best scores, Enter goes straight back to the main menu. Death and respawn timing match within a frame of the recording. Behind a frozen panel the original (`State_PauseMenu` 0x4097c0) draws only the level, players and bugs with their bullets, without shake, bonuses, explosions, smoke, blood or messages; the port drew everything. **Fixed.** Panel border colours are random in both (`RandRange(0,2)`).
 - **Test hooks:** `CAPMAN_KEYS="ms key, ms +key, ms -key"` plays SDL key events at set times (a bare name is a 50 ms tap). `CAPMAN_RECORD=ms` with `CAPMAN_SCREENSHOT_DIR` saves a BMP frame every ms milliseconds.
 
-Not compared: bonuses and weapons frame by frame.
+- **Bullets and bonuses** (test levels with bonus spawns beside the player and long corridors to fire along; bullet lifetimes found from where each bullet was last seen and where the player was when it fired):
+
+  | | original under wine | port |
+  |---|---|---|
+  | pistol | 0.60–0.63 s, 150 px | 0.617 s, 150 px |
+  | shotgun | 0.84 s, 211 px | 0.833 s, 204 px |
+  | chaingun | 0.97–1.0 s, 242 px | 0.983 s, 242 px |
+  | rubber pistol | 0.71–0.74 s, 177 px | 0.700 s, 171 px |
+
+  All within one recorded frame (33 ms). Bullets fly at 250 px/s in both, and the speed bonus gives 180 px/s in both. Neither fires while the player still faces its spawn direction. A bonus is tried every 2.00 s in the original; the port waited 2.017 s, and its chaingun fired every 116.7 ms against the original's ~104 ms. The original's `timeGetTime()` tests (`since + ms < now`) pass within a frame of the interval, but on 60 Hz steps they always cost a whole extra step. **Fixed**: the sim's millisecond timers now wait exactly the interval (100/600/700 ms between shots, 2000 ms between bonus tries). Bonuses last 15 s in the port. Under wine they vanish after 3–7 s, because the original removes one on the first frame where its age in frames passes 15 / that frame's time, and the uncapped frame rate under wine has uneven frames. At a steady frame rate that is 15 s, as in the port.
+- **Test hooks:** key names in `CAPMAN_KEYS` may contain spaces ("Right Ctrl").
 
 ## Layout
 ```

@@ -274,10 +274,13 @@ Picking up anything in 4..9 except health replaces the previous special (seconda
 - **Measured speeds:** player 100 px/s, bugs 60 px/s, armed bug ≈115 px/s.
 - **Frozen game behind a panel** (`State_PauseMenu` 0x4097c0): when not networked, or for the summary panel 0x13, it clears the screen, blits `g_sfcLevel` at 280,10 (no shake, no bonuses, which `Level_Draw` would add), then `Player_Draw` and `Bug_Draw` (each with its weapon's bullets), and "V 1.01" on the bottom line. Projectiles, blood, explosions and smoke are not drawn. In a network game the other panels run `Game_Frame` behind them.
 - **Level complete** (panel 0x13): Enter continues; a custom level starts again with a new random wall colour. **Game over:** the panel opens when the last player's death animation ends; with no best score, Enter returns to the main menu. A blood decal that lands in the same frame may or may not reach the level first, as frame timing decides.
+- **Bullets** (`Weapon_ctor` 0x417990 animation table, `Weapon_Fire` 0x417c00): measured lifetimes match the table (5 frames at 8/7/6/5/5/4 fps → pistol 0.625 s, rubber pistol 0.714 s, shotgun 0.833 s, chaingun 1.0 s) at 250 px/s. Bullets start at the player's position + 10. `Player_HandleFire` 0x414720 does not fire while the player faces direction 1 (just spawned).
+- **Timers:** `Weapon_Fire`, the bonus spawn in `Level_Update` and the bug decisions test `timeGetTime()` as `since + ms < now`. Under wine the chaingun fires every ~104 ms and bonuses are tried every ~2.002 s. The port's `elapsed()` waits exactly `ms`, since on 60 Hz steps the strict test would always add 16.7 ms.
+- **Bonus lifetime:** the age counts frames and is compared with `15 / g_dt` of the current frame (`g_dt` is the frame time from `Timer_Tick` 0x417900, QueryPerformanceCounter). That is 15 s at a steady frame rate, but any slow frame ends the bonus early: under wine, 3–7 s.
 - **Panel border colour:** `RandRange(0,2)` over the three wall colours (yellow, red, blue).
 
 ## Open questions
 
-- Not yet compared under wine: bullet ranges, bonus timings.
+- Not yet compared under wine: dynamite and nuke blast sizes, bug weapons.
 - The player 'born' animation frames (assumed 0..3 from the sheet) and the dynamite bang position (x−20, y−20) were read from partly garbled decompiler output.
 

@@ -34,6 +34,12 @@ int game_rand_range(Game *g, int lo, int hi) { return game_rand(g) % (hi - lo + 
 
 #define RR(lo, hi) game_rand_range(g, lo, hi)
 
+/* The original's timers test timeGetTime() as `since + ms < now`. With a millisecond clock
+ * and a smooth frame rate that passes within a frame of `ms` (a chaingun under wine fires
+ * every 104 ms, bonuses are tried every 2.00 s); on our 60 Hz steps the strict test would
+ * always wait a whole extra step (116.7 ms, 2.017 s). So: true once ms have passed. */
+static bool elapsed(const Game *g, uint32_t since, uint32_t ms) { return g->now_ms - since >= ms; }
+
 static bool is_coop(const Game *g) { return g->opt.mode == MODE_COOP; }
 
 /* Snd_Bounce 0x4172f0: picks one of 21 outcomes, only three of which make a sound. */
@@ -311,7 +317,7 @@ static void level_update(Game *g)
                 if (cell_in_grid(g, x, y) && g->tiles[y][x] == TILE_MINE) remove_mine(g, cell_px(x), cell_py(y));
     }
 
-    if (g->last_bonus_try + 2000u < g->now_ms) {
+    if (elapsed(g, g->last_bonus_try, 2000)) {
         int slot = RR(0, 3);
         if (g->level.bonus_spawn[slot].x != 0 && !g->bonus[slot].type) {
             int t = RR(0, 8);
@@ -376,7 +382,7 @@ static void weapon_set_type(Weapon *w, int type)
 static void weapon_fire(Game *g, Weapon *w, int x, int y, int dir)
 {
     static const SoundId SOUND[3] = { SND_PISTOL, SND_SHOTGUN, SND_CHAINGUN };
-    if (g->now_ms <= w->last_shot + w->interval) return;
+    if (!elapsed(g, w->last_shot, w->interval)) return;
     w->last_shot = g->now_ms;
     sound(g, SOUND[w->type]);
     int n = w->type == WEAPON_SHOTGUN ? 4 : 1;
@@ -822,7 +828,7 @@ static void player_check_hits(Game *g, Player *p, int idx)
             }
         }
     }
-    if (p->bug_contact && !(touching && g->now_ms <= p->bug_contact_time + 1000u)) p->bug_contact = false;
+    if (p->bug_contact && !(touching && !elapsed(g, p->bug_contact_time, 1000))) p->bug_contact = false;
 
     for (int j = 0; j < SIM_MAX_PLAYERS; j++) {
         Player *o = &g->players[j];
@@ -1086,7 +1092,7 @@ static void bug_respawn(Game *g, Bug *b)
 /* Bug_RandomDecisions 0x402560 */
 static void bug_decide(Game *g, Bug *b)
 {
-    if (RR(0, ftol((double)SIM_DT * 1000.0f)) == 1 && b->last_decision + 2000u < g->now_ms) {
+    if (RR(0, ftol((double)SIM_DT * 1000.0f)) == 1 && elapsed(g, b->last_decision, 2000)) {
         b->last_decision = g->now_ms;
         static const int DIR4[4] = { 0, 8, 16, 24 };
         int d = DIR4[RR(1, 4) - 1];

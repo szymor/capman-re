@@ -65,7 +65,8 @@ static void parse_keys(const char *script)
     for (char *item = SDL_strtok_r(buf, ",", &save); item; item = SDL_strtok_r(NULL, ",", &save)) {
         char name[64];
         unsigned long ms;
-        if (SDL_sscanf(item, " %lu %63s", &ms, name) != 2) continue;
+        if (SDL_sscanf(item, " %lu %63[^,]", &ms, name) != 2) continue;
+        for (size_t n = SDL_strlen(name); n > 0 && name[n - 1] == ' '; n--) name[n - 1] = '\0'; /* "Right Ctrl" */
         char *key = name + (name[0] == '+' || name[0] == '-');
         SDL_Scancode sc = SDL_GetScancodeFromName(key);
         if (sc == SDL_SCANCODE_UNKNOWN) {
