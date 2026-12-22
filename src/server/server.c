@@ -447,9 +447,8 @@ static void step(Server *s)
     }
     s->frame++;
     if (s->paused) return;
-    if (g->phase == PHASE_READY) /* the "get ready" panel closes when a player moves */
-        for (int i = 0; i < SIM_MAX_PLAYERS; i++)
-            if (g->players[i].present && (input[i] & (IN_UP | IN_DOWN | IN_LEFT | IN_RIGHT))) game_begin(g);
+    /* "get ready" waits for the host's Enter (or Esc): FUN_00413b10 closes panel 0x12 on no
+     * other key, and the game is frozen behind it */
     game_step(g, input);
     flush_events(s);
 }

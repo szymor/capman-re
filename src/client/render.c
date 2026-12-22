@@ -17,6 +17,7 @@ static const char *const SHEET_FILES[SHEET_COUNT] = {
 
 static Image g_sheets[SHEET_COUNT];
 static Image g_tiles;
+static Image g_tiles_half; /* the HUD boxes */
 static Image g_layer; /* LEVEL_MAX_W*24 x LEVEL_H*24 */
 static bool g_bloody[LEVEL_H][LEVEL_MAX_W];
 static int g_level_x, g_level_y; /* canvas position of the level's top-left corner */
@@ -31,6 +32,7 @@ bool render_init(void)
         if (SHEET_FILES[i] && !image_load(&g_sheets[i], asset_path(SHEET_FILES[i]))) return false;
     g_sheets[SHEET_BIGBANG_HALF] = g_sheets[SHEET_BIGBANG]; /* drawn at half size */
     if (!image_load(&g_tiles, asset_path("gfx/tiles.png"))) return false;
+    if (!image_load_half(&g_tiles_half, asset_path("gfx/tiles.png"))) return false;
     return image_create_target(&g_layer, LEVEL_MAX_W * TILE_SIZE, LEVEL_H * TILE_SIZE);
 }
 
@@ -39,6 +41,7 @@ void render_shutdown(void)
     for (int i = 0; i < SHEET_COUNT; i++)
         if (SHEET_FILES[i]) image_free(&g_sheets[i]);
     image_free(&g_tiles);
+    image_free(&g_tiles_half);
     image_free(&g_layer);
 }
 
@@ -166,25 +169,27 @@ static void draw_sprite(const View *v, const ViewSprite *s)
 
 /* ---- HUD ------------------------------------------------------------------------------ */
 
-/* A 230x120 status box framed with wall pieces (CreateFrameBox / DrawFrameBox). */
+/* A 230x120 status box framed with wall pieces (DrawFrameBox 0x40b830): whole 24x24 pieces
+ * stretch-blitted into 12x12 cells, which DirectDraw's software blit does by taking every
+ * other pixel (g_tiles_half). */
 static void frame_box(int x, int y, int w, int h, int color)
 {
-    int row = color * TILE_SIZE;
+    const int c = TILE_SIZE / 2, row = color * c;
     video_fill_rect(x, y, w, h, (Color){ 0, 0, 0, 255 });
-    for (int i = 12; i < w - 12; i += 12) {
-        int n = SDL_min(12, w - 12 - i);
-        video_blit(&g_tiles, 2 * TILE_SIZE, row, n, 12, x + i, y);           /* ─ top half */
-        video_blit(&g_tiles, 2 * TILE_SIZE, row + 12, n, 12, x + i, y + h - 12);
+    for (int i = c; i < w - c; i += c) {
+        int n = SDL_min(c, w - c - i);
+        video_blit(&g_tiles_half, 2 * c, row, n, c, x + i, y); /* ─ */
+        video_blit(&g_tiles_half, 2 * c, row, n, c, x + i, y + h - c);
     }
-    for (int i = 12; i < h - 12; i += 12) {
-        int n = SDL_min(12, h - 12 - i);
-        video_blit(&g_tiles, 4 * TILE_SIZE, row, 12, n, x, y + i);           /* │ left half */
-        video_blit(&g_tiles, 4 * TILE_SIZE + 12, row, 12, n, x + w - 12, y + i);
+    for (int i = c; i < h - c; i += c) {
+        int n = SDL_min(c, h - c - i);
+        video_blit(&g_tiles_half, 4 * c, row, c, n, x, y + i); /* │ */
+        video_blit(&g_tiles_half, 4 * c, row, c, n, x + w - c, y + i);
     }
-    video_blit(&g_tiles, 1 * TILE_SIZE, row, 12, 12, x, y);                    /* ┌ */
-    video_blit(&g_tiles, 3 * TILE_SIZE + 12, row, 12, 12, x + w - 12, y);      /* ┐ */
-    video_blit(&g_tiles, 6 * TILE_SIZE, row + 12, 12, 12, x, y + h - 12);      /* └ */
-    video_blit(&g_tiles, 5 * TILE_SIZE + 12, row + 12, 12, 12, x + w - 12, y + h - 12); /* ┘ */
+    video_blit(&g_tiles_half, 1 * c, row, c, c, x, y);                 /* ┌ */
+    video_blit(&g_tiles_half, 3 * c, row, c, c, x + w - c, y);         /* ┐ */
+    video_blit(&g_tiles_half, 6 * c, row, c, c, x, y + h - c);         /* └ */
+    video_blit(&g_tiles_half, 5 * c, row, c, c, x + w - c, y + h - c); /* ┘ */
 }
 
 /* Player_ctor's box and Player_DrawStatus 0x4158a0 */

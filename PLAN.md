@@ -62,8 +62,17 @@ Done:
 - **Scaling comparison:** a real scene at 1920×1080 and 2560×1440 in every filter. Integer can only use 1× at 1080p, so the game fills a small part of the screen. Smooth is blurry. Sharp (sharp-bilinear) and Pixel art (`SDL_SCALEMODE_PIXELART`) are practically identical: crisp, with a one-pixel blend at the edges. **The default stays Sharp.** The planned load-time pixel-art upscaler (Scale2x/xBRZ) is not done; the result gives no reason for it.
 - **Settings UI:** the options page gains a FULLSCREEN row (kept in step with F11 / Alt+Enter). The network settings came with phase 6.
 
-### 8. Verification
+### 8. Verification ✅
 Side-by-side comparison with the original under wine; play all levels; ASan/UBSan builds.
+
+Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×16, a wine virtual desktop, Direct3D renderer `gl`, `-ForceNoSound`), driven with xdotool and recorded with ffmpeg on that display only. Two pitfalls: the `gdi` renderer hangs the game on its first page change, and with no virtual desktop the game stays inactive. Findings:
+- **Main menu:** frame, title and items match pixel for pixel.
+- **Level start:** with the same wall colour, the playfield is pixel-identical (offset 421,12 in the port's canvas). The HUD box differed: `DrawFrameBox` stretch-blits whole 24×24 wall pieces into 12×12 cells (DirectDraw takes every other pixel), while the port cut 12×12 quarters. **Fixed**: a half-size tile sheet is sampled the same way, and the box now matches.
+- **GET READY:** the original closes it only on Enter or Esc (`FUN_00413b10`); moving does nothing. The port also started on a move. **Fixed.** The panel is centred on the level in the port and on the 800 px screen in the original, by design.
+- **Speeds** (measured from recordings): player 100 px/s, bug 60 px/s, armed bug ≈117 px/s. The port uses 100, 60 and 115.
+- **Sanitizers:** the ASan+UBSan client plays levels 1, 9, 17, 25 and 32, the three new levels in hotseat, and a two-client network deathmatch against an ASan server, with no errors. The only report is a 232-byte leak inside SDL's video/audio start-up. `test_sim` plays all 36 levels in all modes under the sanitizers.
+
+Not compared: later game events (level complete, game over, bonuses, weapons) frame by frame.
 
 ## Layout
 ```

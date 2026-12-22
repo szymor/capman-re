@@ -67,6 +67,33 @@ bool image_load(Image *img, const char *path)
     return true;
 }
 
+bool image_load_half(Image *img, const char *path)
+{
+    img->tex = NULL;
+    SDL_Surface *s = SDL_LoadPNG(path), *src = s ? SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888) : NULL;
+    SDL_DestroySurface(s);
+    SDL_Surface *half = src ? SDL_CreateSurface(src->w / 2, src->h / 2, SDL_PIXELFORMAT_ARGB8888) : NULL;
+    if (!half) {
+        SDL_Log("load %s: %s", path, SDL_GetError());
+        SDL_DestroySurface(src);
+        return false;
+    }
+    for (int y = 0; y < half->h; y++) {
+        const uint32_t *in = (const uint32_t *)((const uint8_t *)src->pixels + (size_t)(2 * y) * src->pitch);
+        uint32_t *out = (uint32_t *)((uint8_t *)half->pixels + (size_t)y * half->pitch);
+        for (int x = 0; x < half->w; x++) out[x] = in[2 * x];
+    }
+    img->tex = SDL_CreateTextureFromSurface(g_renderer, half);
+    img->w = half->w;
+    img->h = half->h;
+    SDL_DestroySurface(src);
+    SDL_DestroySurface(half);
+    if (!img->tex) return false;
+    SDL_SetTextureScaleMode(img->tex, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(img->tex, SDL_BLENDMODE_BLEND);
+    return true;
+}
+
 bool image_create_target(Image *img, int w, int h)
 {
     img->w = w;

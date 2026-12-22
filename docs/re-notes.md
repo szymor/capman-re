@@ -266,8 +266,15 @@ Picking up anything in 4..9 except health replaces the previous special (seconda
   - The counter is reset when a level is complete, and when a capsule is eaten, but only with blood on (the jump at 0x40caa8 skips the reset otherwise). The port keeps this quirk.
 - **Errors:** "Connection Failed !", "Can't join game", "Failed to make connection", "Can't make connection", "Check your network settings", "New Game must have a name"; "CONNECTING..." while joining.
 
+## Checked against the original (phase 8)
+
+- **GET READY** (panel 0x12) closes on Enter or Esc only; the game is frozen behind it.
+- **HUD boxes** (`DrawFrameBox` 0x40b830, `CreateFrameBox` with param 3 = 0): whole wall pieces scaled 24→12 by a stretch Blt, which samples source pixels 0, 2, 4, …
+- **WinMain** polls `PeekMessage` and runs frames only while the active flag 0x427108 (from `WM_ACTIVATEAPP`) is set. The `-ForceNoSound` and `-Force8Bit` command-line switches exist.
+- **Measured speeds:** player 100 px/s, bugs 60 px/s, armed bug ≈115 px/s.
+
 ## Open questions
 
-- Verify the port against the original under wine (phase 8): movement timing, bug behaviour, bullet ranges.
+- Not yet compared under wine: bullet ranges, bonus timings, level-complete and game-over flows.
 - The player 'born' animation frames (assumed 0..3 from the sheet) and the dynamite bang position (x−20, y−20) were read from partly garbled decompiler output.
 

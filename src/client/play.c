@@ -305,7 +305,7 @@ PlayResult play_frame(float dt, int *top_ten)
         }
     } else if (!P.panel.closing) {
         PanelType t = P.panel.type;
-        if (t == PANEL_GET_READY && latest->phase == PHASE_PLAYING) panel_close(&P.panel, false); /* a player moved */
+        if (t == PANEL_GET_READY && latest->phase == PHASE_PLAYING) panel_close(&P.panel, false); /* the host started it */
         /* the host moved the game on: the waiting players' panels go */
         if ((t == PANEL_LEVEL_COMPLETE || t == PANEL_GAME_OVER) && P.panel_seq != P.level_seq) panel_close(&P.panel, false);
     }

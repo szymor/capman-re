@@ -30,6 +30,8 @@ bool video_init(const char *title);
 void video_shutdown(void);
 
 bool image_load(Image *img, const char *path); /* PNG */
+/* PNG at half size, every other pixel from (0,0): DirectDraw's software stretch blit */
+bool image_load_half(Image *img, const char *path);
 bool image_create_target(Image *img, int w, int h); /* transparent; draw into it with video_set_target */
 void image_free(Image *img);
 /* Bilinear instead of nearest sampling when the image is scaled (photographic images). */
