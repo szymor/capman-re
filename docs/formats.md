@@ -103,4 +103,4 @@ map:
 - Each map row is wrapped in `|…|`, so trailing spaces survive editors. There must be exactly `rows` rows of `columns` characters.
 - Cells: ` ` empty floor, `.` capsule, `m` mine, box-drawing characters for exact wall pieces, and `#` for a wall auto-tiled from its four neighbours (convenient for new levels).
 - Coordinates are `x,y` cells, origin top-left. `0,0` means unused.
-- Maximum size: see PLAN.md, Layout (pending). Smaller levels are drawn centred.
+- Size: 24 rows (fixed), 1 to 32 columns. Narrower levels are drawn centred in the playfield area.
