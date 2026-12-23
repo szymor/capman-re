@@ -3,7 +3,8 @@
  *
  * Each scenario plays a deathmatch for a while with up to three lagged bots and one reference
  * bot on a perfect link, then makes every link perfect for a moment and checks that every
- * client's copy of the level agrees with the reference (nothing desynchronised). Along the way
+ * client's copy of the level agrees with the reference (nothing desynchronised) and that each
+ * got every game event exactly once, level changes included. Along the way
  * it measures, per lagged bot:
  * - input round trip: from sending an input to seeing it used in a snapshot (p50, p95);
  * - the server's handling of the inputs: skipped (trimmed from its jitter buffer), skipped
@@ -13,7 +14,10 @@
  * - view holds: rendered frames that ran past the newest snapshot (a visible stall), and the
  *   view delay: how far behind the server the others are drawn (what avoiding holds costs);
  * - traffic up and down in kbit/s, with headers (snapshots are encoded against one the client
- *   acknowledged, so their size depends on what changed).
+ *   acknowledged, so their size depends on what changed);
+ * - how late game events arrive against the reference (p50, p99, max), for bots there from the
+ *   start: they ride in the snapshots, so a lost packet delays them by a step, not a reliable
+ *   retransmission.
  *
  * Usage: test_lag <levels dir> [scenario name]   (prints a table; fails on desync) */
 #define _POSIX_C_SOURCE 200809L
@@ -57,12 +61,44 @@ static int rnd(int n)
     return (int)((g_rng >> 16) % (unsigned)n);
 }
 
+
+/* When each live event arrived, by its place in the game's order, per bot (0 = the reference). */
+#define EV_TIMES 65536
+static uint64_t g_ev_time[8][EV_TIMES];
+static uint32_t g_ev_count[8];
+static int g_ev_bot = -1;
+static uint64_t g_ev_now;
+static int cmp_u64(const void *a, const void *b)
+{
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return (x > y) - (x < y);
+}
+static void ev_report(int bot)
+{
+    static uint64_t late[EV_TIMES];
+    uint32_t n = g_ev_count[bot];
+    if (n > EV_TIMES) n = EV_TIMES;
+    if (!n || g_ev_count[bot] != g_ev_count[0]) { printf("        events: %u vs %u\n", g_ev_count[bot], g_ev_count[0]); return; }
+    for (uint32_t i = 0; i < n; i++) late[i] = g_ev_time[bot][i] - g_ev_time[0][i];
+    qsort(late, n, sizeof late[0], cmp_u64);
+    printf("        events (%u) late: p50 %.0f ms, p99 %.0f ms, max %.0f ms\n", n, late[n / 2] / 1e6,
+           late[n * 99 / 100] / 1e6, late[n - 1] / 1e6);
+}
+
 /* ---- a client's copy of the level ---------------------------------------------------- */
+
+#define MIRROR_LEVELS 64
 
 typedef struct Mirror {
     bool have;
     ViewLevel level;
     uint8_t tiles[LEVEL_H][LEVEL_MAX_W];
+    /* live events per level (by level id): each must arrive exactly once, whether in a
+     * snapshot or in the level's reliable tail */
+    const NetClient *nc;
+    uint16_t level_id[MIRROR_LEVELS];
+    uint32_t level_start[MIRROR_LEVELS]; /* LevelSync.events_seq: equal for clients there from the start */
+    uint32_t live[MIRROR_LEVELS];
 } Mirror;
 
 static void on_level(void *ud, const ViewLevel *vl)
@@ -71,12 +107,21 @@ static void on_level(void *ud, const ViewLevel *vl)
     m->have = true;
     m->level = *vl;
     memcpy(m->tiles, vl->tiles, sizeof m->tiles);
+    int k = m->nc->level_id % MIRROR_LEVELS;
+    m->level_id[k] = m->nc->level_id;
+    m->level_start[k] = m->nc->events_applied;
+    m->live[k] = 0;
 }
 
 static void on_events(void *ud, const GameEvent *ev, int n, bool replay)
 {
-    (void)replay;
+    if (!replay && g_ev_bot >= 0)
+        for (int q = 0; q < n; q++) {
+            if (g_ev_count[g_ev_bot] < EV_TIMES) g_ev_time[g_ev_bot][g_ev_count[g_ev_bot]] = g_ev_now;
+            g_ev_count[g_ev_bot]++;
+        }
     Mirror *m = ud;
+    if (!replay) m->live[m->nc->level_id % MIRROR_LEVELS] += (uint32_t)n;
     for (int i = 0; i < n; i++) {
         const GameEvent *e = &ev[i];
         if (e->type == EV_CAPSULE_EATEN || e->type == EV_MINE_EXPLODED) m->tiles[e->y][e->x] = TILE_EMPTY;
@@ -109,6 +154,7 @@ typedef struct Bot {
     double miss_px;
 } Bot;
 
+static Bot *g_bots;
 static uint64_t bot_clock(const Bot *b) { return b->t0 + (uint64_t)((double)(g_now - b->t0) * (1 + b->drift)); }
 
 static void bot_join(Bot *b, Server *s, const LagProfile *up, const LagProfile *down, uint32_t seed, double drift)
@@ -124,6 +170,7 @@ static void bot_join(Bot *b, Server *s, const LagProfile *up, const LagProfile *
     b->up = lagsim_wrap(ce, up, clock_now, NULL, seed * 2 + 2);
     CHECK(server_add_host(s, b->down));
     netclient_init(&b->nc, b->up, 1, NAMES);
+    b->m.nc = &b->nc;
 }
 
 static void bot_leave(Bot *b)
@@ -151,7 +198,10 @@ static void bot_tick(Bot *b)
     static const uint8_t DIRS4[4] = { IN_UP, IN_DOWN, IN_LEFT, IN_RIGHT };
     if (!b->active) return;
     uint64_t now = bot_clock(b);
+    g_ev_bot = (int)(b - g_bots);
+    g_ev_now = g_now;
     netclient_poll(&b->nc, &HANDLERS, &b->m, now);
+    g_ev_bot = -1;
     if (b->nc.state != NC_JOINED) return;
     const View *v = netclient_latest(&b->nc);
     if (v && v->ack_seq != b->last_ack) {
@@ -199,6 +249,7 @@ typedef struct Scenario {
     bool clean;           /* a good path: no input skipped, almost none starved */
     bool fair;            /* bot 1's bad path must not touch the others: they stay clean */
     bool jittery;         /* the jitter buffer must cope: few turns or shots lost, few steps short */
+    double level_every_s; /* start the next level this often */
 } Scenario;
 
 static int cmp_float(const void *a, const void *b)
@@ -225,6 +276,8 @@ static void run(const char *levels, const Scenario *sc, double seconds)
     Server *s = server_create(&cfg);
     static Bot bots[MAX_BOTS + 1];
     memset(bots, 0, sizeof bots);
+    g_bots = bots;
+    memset(g_ev_count, 0, sizeof g_ev_count);
     const LagProfile perfect = { 0 };
     g_now = 1000000000ull;
     g_rng = 1;
@@ -241,6 +294,9 @@ static void run(const char *levels, const Scenario *sc, double seconds)
     for (; g_now < end; g_now += TICK) {
         if (sc->rejoin && g_now == leave_at) bot_leave(&bots[1]);
         if (sc->rejoin && g_now == join_at) bot_join(&bots[MAX_BOTS], s, &sc->up, &sc->down, 50, 0);
+        if (sc->level_every_s > 0 && g_now > start &&
+            (g_now - start) % (uint64_t)(sc->level_every_s * 1e9) == 0)
+            server_next_level(s); /* the old level's last events must still reach everyone once */
         server_update(s, g_now);
         for (int i = 0; i <= MAX_BOTS; i++) bot_tick(&bots[i]);
     }
@@ -273,6 +329,11 @@ static void run(const char *levels, const Scenario *sc, double seconds)
         CHECK(v && rv && v->frame == rv->frame);
         CHECK(b->m.have && memcmp(&b->m.level, &ref->m.level, sizeof b->m.level) == 0);
         CHECK(memcmp(b->m.tiles, ref->m.tiles, sizeof b->m.tiles) == 0);
+        CHECK(b->nc.events_applied == ref->nc.events_applied);
+        for (int k = 0; k < MIRROR_LEVELS; k++) /* every level both saw from its start */
+            if (b->m.level_start[k] && b->m.level_id[k] == ref->m.level_id[k] &&
+                b->m.level_start[k] == ref->m.level_start[k])
+                CHECK(b->m.live[k] == ref->m.live[k]);
         if (i > 0 && sc->no_missing) CHECK(st[i].missing == 0);
         if (i > 1 && sc->fair) CHECK(st[i].skipped == 0 && st[i].starved * 100 < st[i].used);
         double holds = b->nc.view_frames ? (double)b->nc.view_holds / b->nc.view_frames : 0;
@@ -298,6 +359,7 @@ static void run(const char *levels, const Scenario *sc, double seconds)
         if (i > 0) printf("        link up: %u lost, %u queue drops, %u resent, %u stale  down: %u lost, %u queue drops, %u resent, %u stale, max %.0f ms\n",
                           us->lost, us->queue_drops, us->retransmits, us->reorder_drops, ds->lost, ds->queue_drops,
                           ds->retransmits, ds->reorder_drops, ds->max_delay_ms);
+        if (i > 0 && i < MAX_BOTS) ev_report(i);
     }
     for (int i = 0; i <= MAX_BOTS; i++)
         if (bots[i].active) netclient_close(&bots[i].nc);
@@ -328,6 +390,8 @@ int main(int argc, char **argv)
         { .name = "mobile: 75 ms +-25, 1% loss, 150 ms bursts of 60% loss every 5 s", .up = mobile, .down = mobile, .lagged = 3,
           .jittery = true },
         { .name = "intercontinental: 150 ms one way", .up = far, .down = far, .lagged = 3 },
+        { .name = "mobile, a new level every 4 s", .up = mobile, .down = mobile, .lagged = 2, .rejoin = true,
+          .level_every_s = 4 },
         { .name = "wifi stalls: 500 ms every 10 s", .up = stalls, .down = stalls, .lagged = 3 },
         { .name = "blip: 2 s of total loss at 20 s", .up = blip, .down = blip, .lagged = 3 },
         { .name = "fairness: bot 1 on mobile, the others on broadband", .up = broadband, .down = broadband, .lagged = 3,

@@ -61,10 +61,19 @@ static const View *find_base(const NetClient *c, uint32_t frame)
     return NULL;
 }
 
-static void got_snapshot(NetClient *c, const uint8_t *data, size_t len, uint64_t now_ns)
+static void got_snapshot(NetClient *c, const NetClientHandlers *h, void *ud, const uint8_t *data, size_t len,
+                         uint64_t now_ns)
 {
+    static GameEvent events[NET_SNAPSHOT_EVENTS];
     uint32_t base_frame;
-    if (!snapshot_base_frame(data, len, &base_frame)) return;
+    uint16_t level_id;
+    if (!snapshot_peek(data, len, &level_id, &base_frame)) return;
+    /* its events belong to a level we do not have yet (S_LEVEL comes on another channel), or
+     * must wait for the replay: ignored, and not confirmed, so they come again */
+    if (!c->have_level || level_id != c->level_id || c->replay_left) {
+        c->snapshots_waiting++;
+        return;
+    }
     const View *base = base_frame ? find_base(c, base_frame) : NULL;
     if (base_frame && !base) { /* we no longer have its base (or never had: it was refused) */
         c->snapshots_undecodable++;
@@ -72,7 +81,16 @@ static void got_snapshot(NetClient *c, const uint8_t *data, size_t len, uint64_t
     }
     Reader r = reader(data + 1, len - 1);
     View *in = &c->incoming;
-    if (!read_snapshot(&r, in, base)) return;
+    SnapshotEvents se = { 0, 0, events };
+    if (!read_snapshot(&r, in, base, &se)) return;
+    /* the events after the last one applied, even from a late snapshot */
+    if (se.n && (int32_t)(se.first_seq - (c->events_applied + 1)) <= 0) {
+        uint32_t skip = c->events_applied + 1 - se.first_seq;
+        if (skip < (uint32_t)se.n) {
+            if (h && h->events) h->events(ud, events + skip, se.n - (int)skip, false);
+            c->events_applied = se.first_seq + (uint32_t)se.n - 1;
+        }
+    }
     if (c->latest >= 0 && (int32_t)(in->frame - c->history[c->latest].frame) <= 0) return; /* late */
     int slot = (c->latest + 1) % NC_HISTORY;
     View *v = &c->history[slot];
@@ -108,22 +126,39 @@ static void handle(NetClient *c, const NetClientHandlers *h, void *ud, const uin
         if (read_roster(&r, &ro)) c->roster = ro;
         break;
     }
-    case S_LEVEL:
-        if (!read_level(&r, &c->level)) break;
+    case S_LEVEL: {
+        LevelSync sync;
+        if (!read_level(&r, &c->level, &sync)) break;
         c->have_level = true;
+        c->level_id = sync.level_id;
+        c->events_applied = sync.events_seq;
+        c->replay_left = sync.replay;
         game_setup_walls(&c->walls, c->level.tiles, c->level.w, c->level.h);
         if (h && h->level) h->level(ud, &c->level);
         break;
+    }
     case S_EVENTS: {
         bool replay;
+        uint32_t first;
         int n;
-        if (!c->have_level || !read_events(&r, &replay, &n, g_events, (int)(sizeof g_events / sizeof *g_events)))
+        if (!c->have_level ||
+            !read_events(&r, &replay, &first, &n, g_events, (int)(sizeof g_events / sizeof *g_events)))
             break;
-        if (h && h->events) h->events(ud, g_events, n, replay);
+        if (replay) {
+            if (h && h->events) h->events(ud, g_events, n, true);
+            c->replay_left -= (uint32_t)n < c->replay_left ? (uint32_t)n : c->replay_left;
+        } else if (n && (int32_t)(first - (c->events_applied + 1)) <= 0) {
+            /* the end of a level's events: the ones no snapshot brought */
+            uint32_t skip = c->events_applied + 1 - first;
+            if (skip < (uint32_t)n) {
+                if (h && h->events) h->events(ud, g_events + skip, n - (int)skip, false);
+                c->events_applied = first + (uint32_t)n - 1;
+            }
+        }
         break;
     }
     case S_SNAPSHOT:
-        if (c->state == NC_JOINED) got_snapshot(c, data, len, now_ns);
+        if (c->state == NC_JOINED) got_snapshot(c, h, ud, data, len, now_ns);
         break;
     default: break;
     }
@@ -178,7 +213,7 @@ void netclient_input(NetClient *c, const uint8_t input[], uint64_t now_ns)
     for (int i = 0; i < count; i++)
         memcpy(in[i], c->inputs[(c->seq - (uint32_t)(count - 1 - i)) % NC_INPUTS], NET_MAX_LOCAL);
     uint32_t snapshot = c->latest >= 0 ? c->history[c->latest].frame : 0;
-    send_msg(c, false, msg_input(g_buf, sizeof g_buf, c->seq, snapshot, c->n, count, in));
+    send_msg(c, false, msg_input(g_buf, sizeof g_buf, c->seq, snapshot, c->events_applied, c->n, count, in));
 }
 
 void netclient_confirm(NetClient *c) { send_msg(c, true, msg_simple(g_buf, sizeof g_buf, C_CONFIRM)); }

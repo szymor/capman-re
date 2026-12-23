@@ -126,6 +126,8 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
 
   - Nothing desynchronised in any scenario, joins and rejoins under lag included, and every client recovered from the blackout. A client on a bad path does not affect the others. Clock drift of ±0.1% and +1% is absorbed (a fast clock adds a step or two of input delay).
   - **Jitter was the weak spot** (the table above is from before the fix). `INPUT_KEEP` = 2 was a jitter buffer of two steps (33 ms). Inputs that arrived bunched were cut down to two (skipped), and the gaps after them starved the server (the last input held). On the mobile path that was about one step in five, so turns and shots were lost and the client's prediction was corrected often.
+  - **Other players stuttered** when snapshots were late: the interpolation delay was one step plus twice the mean lateness, capped at 100 ms, which was too little for a jittery path (16–21% of frames held on mobile).
+  - **Bandwidth was high:** each client took about 150 kbit/s down (a ~310-byte snapshot every step) and 26 kbit/s up. A home host with 3 remote players needed about 450 kbit/s of upload; at 256 kbit/s, 46% of the snapshots were dropped and the round trip rose to 350 ms.
 - **Jitter buffer, fixed:** each client's input queue now adapts (`server.c`, before `Client`).
   - Its target, the inputs left queued after a step, goes up by one after a 1 s window in which the server ran out of the client's inputs twice or more (a stall counts once), up to 8 (133 ms), and down by one after 5 calm windows.
   - Only a standing queue is trimmed: the least left over in a window, beyond the target plus one. It goes one input per step, an input identical to the next one first, so bunched arrivals are kept and a turn or shot is lost only when no repeat can go instead.
@@ -158,6 +160,8 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
   | host upload 256 kbit/s | 18% → 2.8% | 51 ms |
 
   At a 144 Hz display rate the results are about the same (slightly fewer frames held for a little more delay). Left on mobile: bursts of loss longer than what 300 ms covers, and the blackout's 2 s, which nothing can cover.
+
+  Correction: the simulator held back every packet behind a lost reliable packet's retransmission, which leaves a timeout later, so the lossy paths above (mobile, Wi-Fi/DSL, blackout) looked worse than they are. Fixed with the events change below; on the corrected simulator the same code holds 3.4% of frames on mobile with 110 ms of delay, 2.1% / 49 ms on Wi-Fi/DSL and 4.0% / 42 ms over the blackout.
 - **Bandwidth, fixed (protocol version 3):**
   - Snapshots are encoded against the newest one the client has acknowledged (`C_INPUT` now carries its frame). Only what changed is sent: player stats when changed, the motion in seven groups, the bonus slots when changed, and per sprite a byte of which parts changed, with one-byte moves and the id implied when it follows the previous one. An unchanged sprite costs one byte instead of 14.
   - The server keeps the last 32 snapshots it sent each client and sends a full one when the acknowledged one is older; the client keeps 32 and decodes into a scratch view, so a snapshot it cannot decode leaves its history untouched.
@@ -170,9 +174,20 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
   | host with 256 kbit/s for 3: snapshots dropped, round trip | 46%, 347 ms | 0.2%, 56 ms |
 
   - Everything else in the scenarios is unchanged (the same games, inputs and predictions). `test_net` round-trips full and delta snapshots, refuses a wrong or missing base and every truncation; `test_lag` checks that no client ever gets a snapshot whose base it lacks. A real host and client over ENet play together (checked offscreen under ASan).
-  - Left: headers. A snapshot is now about 56 bytes, and the 40 bytes of UDP/IP and ENet headers on each of 60 packets a second are about 40% of the traffic. Fewer packets (events in the snapshot's packet, or 30 snapshots a second) would be the next step.
-  - **Other players stuttered** when snapshots were late: the interpolation delay was one step plus twice the mean lateness, capped at 100 ms, which was too little for a jittery path (16–21% of frames held on mobile).
-  - **Bandwidth was high:** each client took about 150 kbit/s down (a ~310-byte snapshot every step) and 26 kbit/s up. A home host with 3 remote players needed about 450 kbit/s of upload; at 256 kbit/s, 46% of the snapshots were dropped and the round trip rose to 350 ms.
+  - Left: headers. A snapshot is now about 56 bytes, and the 40 bytes of UDP/IP and ENet headers on each of 60 packets a second are about 40% of the traffic. Events do not add packets (the server flushes once per update, so they already shared the snapshot's datagram); only fewer snapshots (30 a second) would cut them.
+- **Events in the snapshots (protocol version 4):**
+  - Game events (sounds, capsules eaten, mines, blood) were reliable messages on their own channel: one lost packet held back every later event until ENet resent it, and after an outage ENet's backoff kept them late for longer.
+  - Now each event is numbered and every snapshot carries the ones the client has not confirmed (`C_INPUT` carries the last one it applied), oldest first, up to 512. A lost snapshot's events come in the next; the client skips any it has applied, so each is applied once. The server keeps the last 4096; a client further behind gets the level again, as on a join.
+  - Levels stay reliable, on their own channel: `S_LEVEL` carries a level id, which snapshots repeat, and the client ignores (and does not confirm) snapshots of a level it does not have yet. Before a new level the server sends each client, reliably, the old level's events it has not confirmed, so none are lost at a level change. A joining client's replay stays reliable; `S_LEVEL` says how many replay events follow, and live events wait for them.
+
+  | slowest 1% of events | before | after |
+  |---|---|---|
+  | Wi-Fi/DSL | 83–313 ms | 72–88 ms |
+  | mobile | 480–2321 ms | 198–222 ms |
+  | after the 2 s blackout | 708 ms | 37–42 ms |
+
+  - The median is the same everywhere, and so is the drawing (frames held, delay). The cost is traffic: 2 kbit/s up for the acknowledgement, and 1–6 kbit/s down on long or lossy paths, where unconfirmed events are repeated for a round trip.
+  - `test_lag` checks that every bot got each event exactly once per level and reports how late events arrive; a new scenario starts a level every 4 s on mobile (it fails if the old level's unconfirmed events are not sent before the new one). `test_net` round-trips the events in snapshots and the level's sync fields.
 
 ## Layout
 ```

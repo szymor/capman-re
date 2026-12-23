@@ -103,13 +103,14 @@ size_t msg_hello(uint8_t *buf, size_t cap, int n, const char *const names[])
     return done(&w);
 }
 
-size_t msg_input(uint8_t *buf, size_t cap, uint32_t seq, uint32_t snapshot, int n, int count,
+size_t msg_input(uint8_t *buf, size_t cap, uint32_t seq, uint32_t snapshot, uint32_t events, int n, int count,
                  const uint8_t input[][NET_MAX_LOCAL])
 {
     Writer w = writer(buf, cap);
     w_u8(&w, C_INPUT);
     w_u32(&w, seq);
     w_u32(&w, snapshot);
+    w_u32(&w, events);
     w_u8(&w, (uint8_t)n);
     w_u8(&w, (uint8_t)count);
     for (int i = 0; i < count; i++) w_bytes(&w, input[i], (size_t)n);
@@ -163,7 +164,7 @@ size_t msg_roster(uint8_t *buf, size_t cap, const Roster *r)
     return done(&w);
 }
 
-size_t msg_level(uint8_t *buf, size_t cap, const ViewLevel *vl)
+size_t msg_level(uint8_t *buf, size_t cap, const ViewLevel *vl, const LevelSync *sync)
 {
     Writer w = writer(buf, cap);
     w_u8(&w, S_LEVEL);
@@ -178,14 +179,18 @@ size_t msg_level(uint8_t *buf, size_t cap, const ViewLevel *vl)
         w_u8(&w, (uint8_t)vl->bonus_spawn[i].x);
         w_u8(&w, (uint8_t)vl->bonus_spawn[i].y);
     }
+    w_u16(&w, sync->level_id);
+    w_u32(&w, sync->events_seq);
+    w_u32(&w, sync->replay);
     return done(&w);
 }
 
-size_t msg_events(uint8_t *buf, size_t cap, bool replay, int n, const GameEvent ev[])
+size_t msg_events(uint8_t *buf, size_t cap, bool replay, uint32_t first_seq, int n, const GameEvent ev[])
 {
     Writer w = writer(buf, cap);
     w_u8(&w, S_EVENTS);
     w_u8(&w, replay);
+    w_u32(&w, first_seq);
     w_u16(&w, (uint16_t)n);
     for (int i = 0; i < n; i++) {
         w_u8(&w, ev[i].type);
@@ -295,7 +300,24 @@ static void index_sprites(const View *v, int16_t idx[VIEW_MAX_SPRITES])
         for (int i = 0; i < v->sprite_count; i++) idx[v->sprites[i].id] = (int16_t)i;
 }
 
-size_t msg_snapshot(uint8_t *buf, size_t cap, const View *v, const View *base)
+static void write_event(Writer *w, const GameEvent *e)
+{
+    w_u8(w, e->type);
+    w_u8(w, e->a);
+    w_i16(w, e->x);
+    w_i16(w, e->y);
+}
+
+static bool read_event(Reader *r, GameEvent *e)
+{
+    e->type = r_u8(r);
+    e->a = r_u8(r);
+    e->x = r_i16(r);
+    e->y = r_i16(r);
+    return !r->error;
+}
+
+size_t msg_snapshot(uint8_t *buf, size_t cap, const View *v, const View *base, const SnapshotEvents *ev)
 {
     static int16_t idx[VIEW_MAX_SPRITES];
     static const ViewSprite zero_sprite;
@@ -305,6 +327,7 @@ size_t msg_snapshot(uint8_t *buf, size_t cap, const View *v, const View *base)
     w_u8(&w, S_SNAPSHOT);
     w_u32(&w, v->frame);
     w_u8(&w, (uint8_t)age);
+    w_u16(&w, v->level_id);
     w_u32(&w, v->ack_seq);
     w_u8(&w, v->phase);
     w_u8(&w, v->flags);
@@ -369,16 +392,23 @@ size_t msg_snapshot(uint8_t *buf, size_t cap, const View *v, const View *base)
         if (m & S_Y) w_i16(&w, s->y);
         prev_id = s->id;
     }
+    int n = ev ? ev->n : 0;
+    w_u16(&w, (uint16_t)n);
+    if (n) {
+        w_u32(&w, ev->first_seq);
+        for (int i = 0; i < n; i++) write_event(&w, &ev->ev[i]);
+    }
     return done(&w);
 }
 
-bool snapshot_base_frame(const uint8_t *data, size_t len, uint32_t *frame)
+bool snapshot_peek(const uint8_t *data, size_t len, uint16_t *level_id, uint32_t *base_frame)
 {
-    if (len < 6 || data[0] != S_SNAPSHOT) return false;
+    if (len < 8 || data[0] != S_SNAPSHOT) return false;
     Reader r = reader(data + 1, len - 1);
     uint32_t f = r_u32(&r);
     uint8_t age = r_u8(&r);
-    *frame = age ? f - age : 0;
+    *level_id = r_u16(&r);
+    *base_frame = age ? f - age : 0;
     return !r.error;
 }
 
@@ -395,11 +425,12 @@ bool read_hello(Reader *r, int *version, int *n, char names[][NET_NAME_MAX])
     return ok(r);
 }
 
-bool read_input(Reader *r, uint32_t *seq, uint32_t *snapshot, int *n, int *count,
+bool read_input(Reader *r, uint32_t *seq, uint32_t *snapshot, uint32_t *events, int *n, int *count,
                 uint8_t input[NET_INPUT_MAX][NET_MAX_LOCAL])
 {
     *seq = r_u32(r);
     *snapshot = r_u32(r);
+    *events = r_u32(r);
     *n = r_u8(r);
     *count = r_u8(r);
     if (*n < 1 || *n > NET_MAX_LOCAL || *count < 1 || *count > NET_INPUT_MAX) return false;
@@ -442,7 +473,7 @@ bool read_roster(Reader *r, Roster *out)
     return ok(r) && (out->host < SIM_MAX_PLAYERS || out->host == NOBODY_SLOT) && out->mode <= MODE_EATMATCH;
 }
 
-bool read_level(Reader *r, ViewLevel *vl)
+bool read_level(Reader *r, ViewLevel *vl, LevelSync *sync)
 {
     memset(vl, 0, sizeof *vl);
     vl->no = r_u8(r);
@@ -460,12 +491,16 @@ bool read_level(Reader *r, ViewLevel *vl)
         vl->bonus_spawn[i].y = r_u8(r);
         if (vl->bonus_spawn[i].x >= vl->w || vl->bonus_spawn[i].y >= vl->h) return false;
     }
+    sync->level_id = r_u16(r);
+    sync->events_seq = r_u32(r);
+    sync->replay = r_u32(r);
     return ok(r);
 }
 
-bool read_events(Reader *r, bool *replay, int *n, GameEvent out[], int max)
+bool read_events(Reader *r, bool *replay, uint32_t *first_seq, int *n, GameEvent out[], int max)
 {
     *replay = r_u8(r) != 0;
+    *first_seq = r_u32(r);
     *n = r_u16(r);
     if (*n > max) return false;
     for (int i = 0; i < *n; i++) {
@@ -477,7 +512,7 @@ bool read_events(Reader *r, bool *replay, int *n, GameEvent out[], int max)
     return ok(r);
 }
 
-bool read_snapshot(Reader *r, View *v, const View *base)
+bool read_snapshot(Reader *r, View *v, const View *base, SnapshotEvents *ev)
 {
     static int16_t idx[VIEW_MAX_SPRITES];
     static const ViewSprite zero_sprite;
@@ -485,6 +520,7 @@ bool read_snapshot(Reader *r, View *v, const View *base)
     uint8_t age = r_u8(r);
     if (age && (!base || base->frame != v->frame - age)) return false; /* not the base it needs */
     if (!age) base = NULL;
+    v->level_id = r_u16(r);
     v->ack_seq = r_u32(r);
     v->phase = r_u8(r);
     v->flags = r_u8(r);
@@ -560,5 +596,11 @@ bool read_snapshot(Reader *r, View *v, const View *base)
         if (s->sheet >= SHEET_COUNT) return false;
         prev_id = id;
     }
+    ev->n = r_u16(r);
+    ev->first_seq = 0;
+    if (ev->n > NET_SNAPSHOT_EVENTS) return false;
+    if (ev->n) ev->first_seq = r_u32(r);
+    for (int i = 0; i < ev->n; i++)
+        if (!read_event(r, &ev->ev[i])) return false;
     return ok(r);
 }

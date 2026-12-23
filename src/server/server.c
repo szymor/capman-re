@@ -31,6 +31,8 @@
 #define INPUT_CALM       5  /* windows without running out before the target comes down */
 #define INPUT_STALE      8  /* inputs beyond the target that are cut at once */
 #define SENT_KEEP        32 /* snapshots kept per client as bases for the next ones (~0.5 s) */
+#define EVENT_KEEP       4096 /* recent events, numbered, for the snapshots that carry them; a
+                                 client further behind gets the level again (a resync) */
 
 typedef struct Client {
     bool used;
@@ -50,6 +52,7 @@ typedef struct Client {
     bool is_host;                   /* the game host (see Roster) */
     ServerClientStats stats;
     uint32_t snapshot_ack;          /* the newest snapshot the client has received */
+    uint32_t event_ack;             /* the last event it applied */
     View sent[SENT_KEEP];           /* the snapshots sent to it, by frame % SENT_KEEP */
 } Client;
 
@@ -72,6 +75,9 @@ struct Server {
     ViewLevel level; /* the level as it started */
     GameEvent log[LOG_MAX];
     int log_count;
+    GameEvent events[EVENT_KEEP];   /* by sequence number % EVENT_KEEP */
+    uint32_t event_seq;             /* the last event's number */
+    uint16_t level_id;              /* LevelSync.level_id of the current level */
 
     View view;
     uint8_t buf[NET_PACKET_MAX];
@@ -160,24 +166,47 @@ static void flush_events(Server *s)
     if (g->event_count == 0) return;
     for (int i = 0; i < g->event_count && s->log_count < LOG_MAX; i++)
         if (event_is_level_event(&g->events[i])) s->log[s->log_count++] = g->events[i];
-    broadcast(s, true, msg_events(s->buf, sizeof s->buf, false, g->event_count, g->events));
-    game_clear_events(g);
+    for (int i = 0; i < g->event_count; i++) s->events[++s->event_seq % EVENT_KEEP] = g->events[i];
+    game_clear_events(g); /* they go out with the snapshots */
 }
 
-static void send_level(Server *s, const Client *c)
+/* The level, to one client (with replay events to follow) or to all. Events up to now are
+ * covered by it: the snapshots carry the later ones. */
+static void send_level(Server *s, Client *c, uint32_t replay)
 {
-    size_t len = msg_level(s->buf, sizeof s->buf, &s->level);
-    if (c) send_to(s, c, true, len);
-    else broadcast(s, true, len);
+    LevelSync sync = { s->level_id, s->event_seq, replay };
+    size_t len = msg_level(s->buf, sizeof s->buf, &s->level, &sync);
+    for (int i = 0; i < SERVER_MAX_CLIENTS; i++) {
+        Client *t = &s->clients[i];
+        if (!t->used || !t->welcomed || (c && t != c)) continue;
+        /* a new level: the old one's events it has not confirmed go first, reliably (it skips
+         * the ones a snapshot already brought) */
+        uint32_t behind = s->event_seq - t->event_ack;
+        if (!c && t->event_ack && behind > 0 && behind < EVENT_KEEP) {
+            static GameEvent tail[1024];
+            for (uint32_t first = t->event_ack + 1; first != s->event_seq + 1;) {
+                int n = 0;
+                while (n < 1024 && first + (uint32_t)n != s->event_seq + 1) {
+                    tail[n] = s->events[(first + (uint32_t)n) % EVENT_KEEP];
+                    n++;
+                }
+                send_to(s, t, true, msg_events(s->buf, sizeof s->buf, false, first, n, tail));
+                first += (uint32_t)n;
+            }
+            len = msg_level(s->buf, sizeof s->buf, &s->level, &sync);
+        }
+        if ((int32_t)(s->event_seq - t->event_ack) > 0) t->event_ack = s->event_seq;
+        send_to(s, t, true, len);
+    }
 }
 
 /* A joining client: the level as it started, then everything that has happened to it. */
-static void send_level_state(Server *s, const Client *c)
+static void send_level_state(Server *s, Client *c)
 {
-    send_level(s, c);
+    send_level(s, c, (uint32_t)s->log_count);
     for (int i = 0; i < s->log_count;) {
         int n = s->log_count - i < 4096 ? s->log_count - i : 4096;
-        send_to(s, c, true, msg_events(s->buf, sizeof s->buf, true, n, &s->log[i]));
+        send_to(s, c, true, msg_events(s->buf, sizeof s->buf, true, 0, n, &s->log[i]));
         i += n;
     }
 }
@@ -212,7 +241,9 @@ static void send_snapshots(Server *s)
     View *v = &s->view;
     view_from_game(v, &s->game);
     v->frame = s->frame;
+    v->level_id = s->level_id;
     v->flags = (uint8_t)((s->paused ? VIEW_PAUSED : 0) | (s->won ? VIEW_WON : 0));
+    static GameEvent ev[NET_SNAPSHOT_EVENTS];
     for (int i = 0; i < SERVER_MAX_CLIENTS; i++) {
         Client *c = &s->clients[i];
         if (!c->used || !c->welcomed) continue;
@@ -231,7 +262,14 @@ static void send_snapshots(Server *s)
         if (c->snapshot_ack && s->frame - c->snapshot_ack < SENT_KEEP &&
             c->sent[c->snapshot_ack % SENT_KEEP].frame == c->snapshot_ack)
             base = &c->sent[c->snapshot_ack % SENT_KEEP];
-        send_to(s, c, false, msg_snapshot(s->buf, sizeof s->buf, cv, base));
+        /* the events it has not confirmed, oldest first; one too far behind gets the level again */
+        if (s->event_seq - c->event_ack >= EVENT_KEEP) send_level_state(s, c);
+        SnapshotEvents se = { c->event_ack + 1, 0, ev };
+        while (se.n < NET_SNAPSHOT_EVENTS && c->event_ack + (uint32_t)se.n != s->event_seq) {
+            ev[se.n] = s->events[(se.first_seq + (uint32_t)se.n) % EVENT_KEEP];
+            se.n++;
+        }
+        send_to(s, c, false, msg_snapshot(s->buf, sizeof s->buf, cv, base, &se));
     }
 }
 
@@ -253,8 +291,9 @@ static bool start_level(Server *s, int no)
     s->log_count = 0;
     game_start_level(&s->game, &lv);
     view_level_from_game(&s->level, &s->game, no);
+    s->level_id++;
     if (s->cfg.log) printf("level %d: %s\n", no, s->level.name);
-    send_level(s, NULL);
+    send_level(s, NULL, 0);
     flush_events(s);
     return true;
 }
@@ -409,10 +448,11 @@ static void handle_packet(Server *s, Client *c, const uint8_t *data, size_t len)
     if (!c->welcomed) return;
     switch (data[0]) {
     case C_INPUT: {
-        uint32_t seq, snapshot;
+        uint32_t seq, snapshot, events;
         int n, count;
         uint8_t in[NET_INPUT_MAX][NET_MAX_LOCAL];
-        if (!read_input(&r, &seq, &snapshot, &n, &count, in)) break;
+        if (!read_input(&r, &seq, &snapshot, &events, &n, &count, in)) break;
+        if ((int32_t)(events - c->event_ack) > 0 && (int32_t)(s->event_seq - events) >= 0) c->event_ack = events;
         if (snapshot && (int32_t)(snapshot - c->snapshot_ack) > 0 && (int32_t)(s->frame - snapshot) >= 0)
             c->snapshot_ack = snapshot;
         for (int i = 0; i < count; i++) {
@@ -476,6 +516,11 @@ static void poll_network(Server *s)
             }
         }
     }
+}
+
+void server_next_level(Server *s)
+{
+    if (s->playing) start_next_level(s, false);
 }
 
 bool server_client_stats(const Server *s, int player, ServerClientStats *out)

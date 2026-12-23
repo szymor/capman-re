@@ -66,6 +66,9 @@ void server_thread_stop(Server *s);
 
 uint64_t server_clock_ns(void);
 
+/* Start the next level at once, as when the host confirms a completed one (for tests). */
+void server_next_level(Server *s);
+
 /* The stats of the client whose first player is player; false if there is none. */
 bool server_client_stats(const Server *s, int player, ServerClientStats *out);
 

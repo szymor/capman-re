@@ -35,6 +35,9 @@ typedef struct NetClient {
     Roster roster;
     bool have_level;
     ViewLevel level;
+    uint16_t level_id;                  /* LevelSync of the level we have */
+    uint32_t events_applied;            /* the last event handed to the handlers */
+    uint32_t replay_left;               /* replay events still to come after S_LEVEL */
     uint32_t seq;                       /* last input seq sent: one per simulation step */
     uint64_t next_input_ns;
     uint8_t inputs[NC_INPUTS][NET_MAX_LOCAL]; /* by seq % NC_INPUTS */
@@ -54,6 +57,7 @@ typedef struct NetClient {
     View out;                           /* the interpolated view */
     View incoming;                      /* a snapshot being decoded */
     uint32_t snapshots_undecodable;     /* snapshots whose base we no longer had */
+    uint32_t snapshots_waiting;         /* snapshots of a level we did not have yet */
     uint32_t view_frames, view_holds;   /* netclient_view calls; those past the newest snapshot */
     double view_delay_ms;               /* the sum of delay_ns over those calls, in ms */
 } NetClient;
