@@ -118,6 +118,7 @@ build/capman-server --mode deathmatch --name "My server"
 | `--kick-idle N` | remove a player whose keys have not changed for N seconds of play (10–86400) | never |
 | `--ban FILE` | refuse the addresses listed in FILE (see below) | no list |
 | `--password TEXT` | players must give this password to join (see below) | anyone may join |
+| `--supervise` | start the server again whenever it crashes (see below) | a crash ends it |
 
 `capman-server --help` prints the options. The server logs joins, leaves and level changes to standard
 output, and stops cleanly on Ctrl+C (SIGINT) or SIGTERM. LAN search uses UDP port 26501. Players on
@@ -185,14 +186,26 @@ The password travels unencrypted, like the rest of the game's traffic, and the g
 in `settings.cfg`. It keeps strangers out of a game; it is no place for a password you use anywhere else.
 A game hosted from the game's own menu has no password.
 
+`--supervise` keeps the server up through crashes. `capman-server` then runs the server as a child
+process and starts it again when it crashes, after 1 second, then 2, 4 and so on up to a minute while it
+keeps crashing soon after starting. The log says why each time:
+
+```
+capman-server: the server crashed (signal 11) after 340 s; restarting in 1 s
+```
+
+A crash drops the players in the game, who join again. Ctrl+C or SIGTERM still stops it, and so does a
+clean exit of the child. The child does not outlive the supervisor. Options that are wrong, or a port in
+use, stop it at once rather than over and over. Under systemd or Docker, their own restart setting
+(`Restart=on-failure`, `--restart on-failure`) does the same job, and `--supervise` is not needed.
+
 Other things it lacks:
 
 - One match per server, of at most 4 players. Run more servers on other ports for more.
 - No admin commands or player limit below 4. Bans are by address only: players behind one
   shared address (a household, some mobile networks) are banned together, and a player with a new
   address gets in again.
-- No restart if the process dies. Run it under a supervisor (systemd, Docker, a script) if it should
-  stay up.
+- Nothing starts it when the machine boots. Use systemd, Docker, Task Scheduler or the like for that.
 
 ## Developing
 

@@ -22,6 +22,8 @@
  *   --password TEXT   players must give this password to join (up to 31 characters; the game's
  *                     menu takes 24). Also read from CAPMAN_SERVER_PASSWORD, which keeps it out of
  *                     the process list
+ *   --supervise       run the server as a child process and start it again whenever it crashes
+ *                     (see supervise below)
  * SIGINT or SIGTERM stops it. */
 #define _POSIX_C_SOURCE 200809L
 #include "net/cthreads.h"
@@ -40,6 +42,12 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <timeapi.h>
+#else
+#include <errno.h>
+#include <sys/wait.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #endif
 
 static volatile sig_atomic_t g_stop;
@@ -48,6 +56,137 @@ static void on_signal(int sig)
 {
     (void)sig;
     g_stop = 1;
+}
+
+/* ---- --supervise ---------------------------------------------------------------------
+ *
+ * The supervisor runs the server as a child process and waits. A child that ends cleanly (exit
+ * 0: SIGINT or SIGTERM) ends the supervisor too; one that crashes or fails is started again,
+ * after 1 s, doubling up to RESTART_MAX_S while it keeps failing within RESTART_RESET_S of its
+ * start. SIGINT or SIGTERM to the supervisor is passed on and stops both. On POSIX the child is
+ * a fork (on Linux it dies with the supervisor); on Windows it is the same command line started
+ * again with CAPMAN_SUPERVISED set, in a job that closes with the supervisor. */
+#define RESTART_MAX_S   60
+#define RESTART_RESET_S 60
+
+static void log_line(const char *fmt, ...);
+
+static bool rest(int seconds) /* false if stopped meanwhile */
+{
+    for (int i = 0; i < seconds * 10 && !g_stop; i++) {
+        struct timespec ts = { 0, 100000000L };
+        nanosleep(&ts, NULL);
+    }
+    return !g_stop;
+}
+
+#ifdef _WIN32
+static BOOL WINAPI on_console(DWORD type)
+{
+    (void)type;
+    g_stop = 1; /* the child, in the same console, gets the Ctrl+C too and stops itself */
+    return TRUE;
+}
+
+/* Returns the supervisor's exit code, or -1 in the child, which goes on to run the server. */
+static int supervise(void)
+{
+    if (getenv("CAPMAN_SUPERVISED")) return -1;
+    SetEnvironmentVariableA("CAPMAN_SUPERVISED", "1");
+    SetConsoleCtrlHandler(on_console, TRUE);
+    HANDLE job = CreateJobObjectA(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = { 0 };
+    lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+    int delay = 1;
+    while (!g_stop) {
+        STARTUPINFOW si;
+        memset(&si, 0, sizeof si);
+        si.cb = sizeof si;
+        PROCESS_INFORMATION pi;
+        if (!CreateProcessW(NULL, GetCommandLineW(), NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+            log_line("cannot start the server (error %lu)", (unsigned long)GetLastError());
+            return 1;
+        }
+        if (job) AssignProcessToJobObject(job, pi.hProcess);
+        CloseHandle(pi.hThread);
+        log_line("supervising the server (process %lu)", (unsigned long)pi.dwProcessId);
+        ULONGLONG start = GetTickCount64();
+        while (WaitForSingleObject(pi.hProcess, 100) == WAIT_TIMEOUT)
+            if (g_stop && WaitForSingleObject(pi.hProcess, 5000) == WAIT_TIMEOUT)
+                TerminateProcess(pi.hProcess, 0); /* it did not stop on the Ctrl+C */
+        DWORD code = 1;
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hProcess);
+        if (code == 0 || g_stop) return 0;
+        int ran = (int)((GetTickCount64() - start) / 1000);
+        delay = ran >= RESTART_RESET_S ? 1 : delay;
+        log_line("the server failed (exit code 0x%08lx) after %d s; restarting in %d s", (unsigned long)code, ran, delay);
+        if (!rest(delay)) return 0;
+        delay = delay * 2 > RESTART_MAX_S ? RESTART_MAX_S : delay * 2;
+    }
+    return 0;
+}
+#else
+static int supervise(void)
+{
+    struct sigaction sa = { .sa_handler = on_signal }; /* no SA_RESTART: a signal ends waitpid */
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+    pid_t parent = getpid();
+    int delay = 1;
+    while (!g_stop) {
+        fflush(NULL);
+        time_t start = time(NULL);
+        pid_t pid = fork();
+        if (pid < 0) {
+            log_line("cannot start the server: fork failed");
+            return 1;
+        }
+        if (pid == 0) {
+#ifdef __linux__
+            prctl(PR_SET_PDEATHSIG, SIGTERM);
+            if (getppid() != parent) _exit(0); /* the supervisor is already gone */
+#endif
+            (void)parent;
+            return -1;
+        }
+        log_line("supervising the server (process %ld)", (long)pid);
+        int status = 0;
+        bool passed_on = false;
+        while (waitpid(pid, &status, 0) < 0) {
+            if (errno != EINTR) {
+                log_line("lost the server process");
+                return 1;
+            }
+            if (g_stop && !passed_on) {
+                kill(pid, SIGTERM);
+                passed_on = true;
+            }
+        }
+        if (g_stop || (WIFEXITED(status) && WEXITSTATUS(status) == 0)) return 0;
+        int ran = (int)(time(NULL) - start);
+        delay = ran >= RESTART_RESET_S ? 1 : delay;
+        if (WIFSIGNALED(status))
+            log_line("the server crashed (signal %d) after %d s; restarting in %d s", WTERMSIG(status), ran, delay);
+        else log_line("the server failed (exit status %d) after %d s; restarting in %d s", WEXITSTATUS(status), ran, delay);
+        if (!rest(delay)) return 0;
+        delay = delay * 2 > RESTART_MAX_S ? RESTART_MAX_S : delay * 2;
+    }
+    return 0;
+}
+#endif
+
+#include <stdarg.h>
+static void log_line(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    printf("capman-server: ");
+    vprintf(fmt, ap);
+    printf("\n");
+    va_end(ap);
+    fflush(stdout);
 }
 
 static bool is_dir(const char *p)
@@ -105,13 +244,14 @@ static int usage(void)
                     "                     [--blood yes|no] [--minutes N] [--first N] [--last N] [--level FILE]\n"
                     "                     [--levels DIR] [--name NAME] [--seed N] [--no-discovery]\n"
                     "                     [--auto-continue SECONDS] [--kick-idle SECONDS] [--ban FILE]\n"
-                    "                     [--password TEXT]\n");
+                    "                     [--password TEXT] [--supervise]\n");
     return 2;
 }
 
 int main(int argc, char **argv)
 {
     ServerConfig cfg = { 0 };
+    bool supervised = false;
     cfg.opt = (GameOptions){ MODE_DEATHMATCH, false, true, 4 };
     cfg.first_level = 1;
     cfg.last_level = 32;
@@ -126,6 +266,10 @@ int main(int argc, char **argv)
         bool b;
         if (!strcmp(a, "--no-discovery")) {
             cfg.discoverable = false;
+            continue;
+        }
+        if (!strcmp(a, "--supervise")) {
+            supervised = true;
             continue;
         }
         if (!v) return usage();
@@ -186,12 +330,6 @@ int main(int argc, char **argv)
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
 
-    char err[256];
-    NetHost *host = enet_server_host(cfg.port, 32, err, sizeof err);
-    if (!host) {
-        fprintf(stderr, "capman-server: %s\n", err);
-        return 1;
-    }
     const char *env_password = getenv("CAPMAN_SERVER_PASSWORD");
     if (!cfg.password[0] && env_password && env_password[0]) {
         if (strlen(env_password) >= sizeof cfg.password) return usage();
@@ -204,6 +342,22 @@ int main(int argc, char **argv)
             return 1;
         }
         fclose(f);
+    }
+    char err[256];
+    NetHost *host = enet_server_host(cfg.port, 32, err, sizeof err);
+    if (!host) {
+        fprintf(stderr, "capman-server: %s\n", err);
+        return 1;
+    }
+    if (supervised) { /* the port opened: the options are good. The child opens it again. */
+        net_destroy(host);
+        int code = supervise();
+        if (code >= 0) return code;
+        host = enet_server_host(cfg.port, 32, err, sizeof err);
+        if (!host) {
+            fprintf(stderr, "capman-server: %s\n", err);
+            return 1;
+        }
     }
     Server *s = server_create(&cfg);
     if (!s) return 1;
