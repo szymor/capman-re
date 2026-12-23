@@ -282,6 +282,17 @@ Picking up anything in 4..9 except health replaces the previous special (seconda
 - **Bonus lifetime:** the age counts frames and is compared with `15 / g_dt` of the current frame (`g_dt` is the frame time from `Timer_Tick` 0x417900, QueryPerformanceCounter). That is 15 s at a steady frame rate, but any slow frame ends the bonus early: under wine, 3–7 s.
 - **Panel border colour:** `RandRange(0,2)` over the three wall colours (yellow, red, blue).
 
+## Network conditions (phase 11)
+
+The port's own network code, tested with `tests/test_lag.c` over simulated internet paths (`src/net/lagsim.c`: delay, jitter, loss, bursts, bandwidth caps, stalls, a blackout). Numbers and tables are in `PLAN.md`, phase 11; the findings that shaped the protocol:
+
+- **Inputs:** a remote client sends `C_INPUT` every other step, each carrying the last 16 inputs, so a lost packet costs nothing unless 8 in a row are lost. Sending every step with 8 inputs used 30 kbit/s; at half the packets, 8 inputs lost turns in mobile bursts of loss. The price of the halving is a step (17 ms) of input delay on steady paths.
+- **Jitter buffer** (server): the target queue adapts per client, rising after windows in which it ran out twice and falling after calm ones. Only a standing queue is trimmed, and both the trim and the cut of a stale backlog after a stall drop an input identical to the next one first, so a turn or shot is lost only when there is no repeat to drop. Cutting the backlog blindly had lost almost all the turns the buffer lost.
+- **Snapshots:** encoded against the newest one the client acknowledged (only what changed; motion only to its owner) and sent 30 times a second to remote clients (every step to a local one). About 150 kbit/s per client fell to 29.
+- **Events** (sounds, capsules, mines) ride in the snapshots, numbered, until the client confirms them, instead of a reliable channel: one lost packet used to hold every later event back until ENet resent it (up to 2 s on mobile). Before a new level the unconfirmed ones go reliably, so none is lost or applied twice.
+- **Drawing others:** they are drawn as far behind as the newest snapshot lagged at most over the last second, eased in at 90–110% speed. Faster easing only turns a hold into a pause, which looks the same.
+- **The simulator itself** first held every packet behind a lost reliable packet's retransmission, which made lossy paths look worse than ENet is; anything tuned before that fix was tuned again.
+
 ## Open questions
 
 None left from the comparison. Checked under wine since: dynamite and nuke blast areas and fuses, bug weapons, the player's 'born' frames (0..3 at 8 fps) and the dynamite bang position (x−20, y−20), which had been read from partly garbled decompiler output.
