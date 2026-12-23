@@ -116,6 +116,7 @@ build/capman-server --mode deathmatch --name "My server"
 | `--no-discovery` | do not answer LAN searches | |
 | `--auto-continue N` | after N seconds (1–3600) of waiting for the host's Enter, go on without it | wait, as the original |
 | `--kick-idle N` | remove a player whose keys have not changed for N seconds of play (10–86400) | never |
+| `--ban FILE` | refuse the addresses listed in FILE (see below) | no list |
 
 `capman-server --help` prints the options. The server logs joins, leaves and level changes to standard
 output, and stops cleanly on Ctrl+C (SIGINT) or SIGTERM. LAN search uses UDP port 26501. Players on
@@ -153,10 +154,28 @@ to the menu with "Removed from the game: Idle for too long", and can join again.
 the player who has been there longest takes over. A computer with two players on it counts as idle only
 when neither of them moves.
 
+`--ban FILE` keeps players out by their IPv4 address. The file holds one address (`203.0.113.7`) or range
+(`203.0.113.0/24`) a line, with `#` comments:
+
+```
+# a player who kept spawn-killing
+203.0.113.7
+# their whole provider's block
+198.51.100.0/24
+```
+
+The server reads the file again within 2 seconds of a change, so you can edit it while the server runs.
+Anyone already in the game whose address is added is removed. A banned player sees "Banned from this
+server". The log shows each player's address when they join, and each address refused or removed. Lines that are
+not an address or range are reported and skipped. A ban file that cannot be read stops the server from
+starting.
+
 Other things it lacks:
 
 - One match per server, of at most 4 players. Run more servers on other ports for more.
-- No passwords, admin commands, ban list or player limit below 4.
+- No passwords, admin commands or player limit below 4. Bans are by address only: players behind one
+  shared address (a household, some mobile networks) are banned together, and a player with a new
+  address gets in again.
 - No restart if the process dies. Run it under a supervisor (systemd, Docker, a script) if it should
   stay up.
 

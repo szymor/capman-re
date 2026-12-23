@@ -40,6 +40,8 @@ typedef struct ServerConfig {
     int kick_idle_s;                /* remove a client whose input has not changed for this many
                                        seconds of play (not counting panels or pauses); 0: never.
                                        capman-server --kick-idle; the game leaves it 0 */
+    char ban_file[1024];            /* IPv4 addresses and ranges refused (server/banlist.h), read
+                                       again when it changes; empty: none. capman-server --ban */
 } ServerConfig;
 
 typedef struct Server Server;

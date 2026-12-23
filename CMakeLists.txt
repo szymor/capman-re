@@ -64,6 +64,7 @@ endif()
 find_package(Threads REQUIRED)
 add_library(capman_server STATIC
     src/server/server.c
+    src/server/banlist.c
 )
 target_link_libraries(capman_server PUBLIC capman_net Threads::Threads)
 

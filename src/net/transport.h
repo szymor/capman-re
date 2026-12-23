@@ -17,6 +17,7 @@ typedef struct NetEvent {
     int peer;
     const uint8_t *data; /* NET_RECEIVE: valid until the next poll */
     size_t len;
+    uint32_t addr;       /* NET_CONNECT: the peer's IPv4 address, host byte order; 0: none (loopback) */
 } NetEvent;
 
 typedef struct NetHost NetHost;

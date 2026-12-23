@@ -17,6 +17,8 @@
  *   --auto-continue N after N seconds of waiting for the host's Enter (GET READY, level
  *                     complete, game over), go on without it (default: wait, as the original)
  *   --kick-idle N     remove a player whose keys have not changed for N seconds of play
+ *   --ban FILE        refuse the IPv4 addresses and ranges (a.b.c.d/n) listed in FILE, one a
+ *                     line; read again when it changes, and anyone listed is removed
  * SIGINT or SIGTERM stops it. */
 #define _POSIX_C_SOURCE 200809L
 #include "net/cthreads.h"
@@ -99,7 +101,7 @@ static int usage(void)
     fprintf(stderr, "usage: capman-server [--port N] [--mode coop|deathmatch|eatmatch] [--bugs yes|no]\n"
                     "                     [--blood yes|no] [--minutes N] [--first N] [--last N] [--level FILE]\n"
                     "                     [--levels DIR] [--name NAME] [--seed N] [--no-discovery]\n"
-                    "                     [--auto-continue SECONDS] [--kick-idle SECONDS]\n");
+                    "                     [--auto-continue SECONDS] [--kick-idle SECONDS] [--ban FILE]\n");
     return 2;
 }
 
@@ -160,6 +162,8 @@ int main(int argc, char **argv)
             int n = atoi(v);
             if (n < 10 || n > 86400) return usage();
             cfg.kick_idle_s = n;
+        } else if (!strcmp(a, "--ban")) {
+            snprintf(cfg.ban_file, sizeof cfg.ban_file, "%s", v);
         } else if (!strcmp(a, "--seed")) {
             cfg.seed = (uint32_t)strtoul(v, NULL, 10);
         } else {
@@ -180,6 +184,14 @@ int main(int argc, char **argv)
     if (!host) {
         fprintf(stderr, "capman-server: %s\n", err);
         return 1;
+    }
+    if (cfg.ban_file[0]) { /* a mistyped path would ban no one: say so now */
+        FILE *f = fopen(cfg.ban_file, "r");
+        if (!f) {
+            fprintf(stderr, "capman-server: cannot read the ban list %s\n", cfg.ban_file);
+            return 1;
+        }
+        fclose(f);
     }
     Server *s = server_create(&cfg);
     if (!s) return 1;

@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "server/server.h"
+#include "server/banlist.h"
 #include "net/cthreads.h"
 #include "net/protocol.h"
 
@@ -9,6 +10,7 @@
 #include <string.h>
 #include <stddef.h>
 #include <time.h>
+#include <sys/stat.h>
 
 #define STEP_NS     (1000000000ull / SIM_HZ)
 #define MAX_CATCHUP 5
@@ -40,6 +42,7 @@ typedef struct Client {
     bool used;
     bool welcomed;
     int host, peer;
+    uint32_t addr; /* IPv4, host byte order; 0 over the loopback */
     int n;                          /* local players */
     uint8_t slots[NET_MAX_LOCAL];   /* their player indices */
     uint8_t input[NET_MAX_LOCAL];   /* the input of the current step */
@@ -73,6 +76,17 @@ struct Server {
     bool won;       /* co-op: the last level is complete */
     int level_no;
     uint32_t games; /* games started, varies the seed */
+    BanList bans;   /* cfg.ban_file */
+    time_t ban_mtime;
+    long long ban_size;
+    bool ban_read;  /* bans holds the file as it was at ban_mtime, ban_size */
+    uint64_t ban_check_ns;
+    uint64_t now_ns;           /* of this server_update */
+    struct {                   /* refusals logged once a minute an address, so one cannot flood the log */
+        uint32_t addr;
+        uint64_t logged_ns;
+        int unlogged;
+    } refused[8];
     uint32_t waited; /* steps the game has waited for the host's confirmation (auto_continue_s) */
     uint32_t frame;
     uint64_t next_ns;
@@ -354,6 +368,74 @@ static void confirm(Server *s)
 
 /* ---- clients ------------------------------------------------------------------------ */
 
+static const char *addr_text(uint32_t a)
+{
+    static char buf[16];
+    snprintf(buf, sizeof buf, "%u.%u.%u.%u", a >> 24, a >> 16 & 255, a >> 8 & 255, a & 255);
+    return buf;
+}
+
+static void drop_client(Server *s, Client *c);
+static void reject(Server *s, int host, int peer, const char *reason);
+
+/* cfg.ban_file: read it when it has changed (checked every BAN_CHECK_NS), then remove anyone
+ * in the game whose address it now holds. A file that cannot be read keeps the last list. */
+#define BAN_CHECK_NS 2000000000ull
+static void check_bans(Server *s, uint64_t now_ns)
+{
+    if (!s->cfg.ban_file[0]) return;
+    if (s->ban_read && now_ns - s->ban_check_ns < BAN_CHECK_NS) return;
+    s->ban_check_ns = now_ns;
+    struct stat st;
+    if (stat(s->cfg.ban_file, &st) != 0) {
+        if (!s->ban_read) fprintf(stderr, "server: cannot read the ban list %s\n", s->cfg.ban_file);
+        s->ban_read = true; /* report once; keep checking for the file */
+        return;
+    }
+    if (s->ban_read && st.st_mtime == s->ban_mtime && (long long)st.st_size == s->ban_size) return;
+    BanList *b = malloc(sizeof *b);
+    if (!b) return;
+    if (banlist_load(b, s->cfg.ban_file, stderr)) {
+        s->bans = *b;
+        if (s->cfg.log) printf("ban list: %d entr%s from %s\n", b->count, b->count == 1 ? "y" : "ies", s->cfg.ban_file);
+    }
+    free(b);
+    s->ban_mtime = st.st_mtime;
+    s->ban_size = (long long)st.st_size;
+    s->ban_read = true;
+    for (int i = 0; i < SERVER_MAX_CLIENTS; i++) {
+        Client *c = &s->clients[i];
+        if (!c->used || !banlist_has(&s->bans, c->addr)) continue;
+        if (s->cfg.log) printf("removed a banned address: %s\n", addr_text(c->addr));
+        reject(s, c->host, c->peer, "Banned from this server");
+        drop_client(s, c);
+    }
+}
+
+#define REFUSED_LOG_NS 60000000000ull
+static void log_refused(Server *s, uint32_t addr)
+{
+    int slot = 0; /* this address's, or the one logged longest ago */
+    for (int i = 0; i < 8; i++) {
+        if (s->refused[i].addr == addr) {
+            slot = i;
+            break;
+        }
+        if (s->refused[i].logged_ns < s->refused[slot].logged_ns) slot = i;
+    }
+    if (s->refused[slot].addr == addr && s->now_ns - s->refused[slot].logged_ns < REFUSED_LOG_NS) {
+        s->refused[slot].unlogged++;
+        return;
+    }
+    if (s->refused[slot].addr == addr && s->refused[slot].unlogged > 0)
+        printf("refused a banned address: %s (and %d more times in the last minute)\n", addr_text(addr),
+               s->refused[slot].unlogged);
+    else printf("refused a banned address: %s\n", addr_text(addr));
+    s->refused[slot].addr = addr;
+    s->refused[slot].logged_ns = s->now_ns;
+    s->refused[slot].unlogged = 0;
+}
+
 static Client *find_client(Server *s, int host, int peer)
 {
     for (int i = 0; i < SERVER_MAX_CLIENTS; i++)
@@ -394,7 +476,9 @@ static void handle_hello(Server *s, Client *c, Reader *r)
         memcpy(s->roster.names[c->slots[k]], names[k], NET_NAME_MAX);
     }
     if (s->cfg.log)
-        for (int k = 0; k < n; k++) printf("player %d joined: %s\n", c->slots[k] + 1, names[k]);
+        for (int k = 0; k < n; k++) /* the address, for --ban */
+            printf("player %d joined: %s%s%s%s\n", c->slots[k] + 1, names[k], c->addr ? " (" : "",
+                   c->addr ? addr_text(c->addr) : "", c->addr ? ")" : "");
     send_to(s, c, true, msg_welcome(s->buf, sizeof s->buf, n, c->slots));
     pick_host(s);
     send_roster(s);
@@ -517,6 +601,11 @@ static void poll_network(Server *s)
                 if (c) break;
                 for (int i = 0; i < SERVER_MAX_CLIENTS && !c; i++)
                     if (!s->clients[i].used) c = &s->clients[i];
+                if (banlist_has(&s->bans, ev.addr)) {
+                    if (s->cfg.log) log_refused(s, ev.addr);
+                    reject(s, h, ev.peer, "Banned from this server");
+                    break;
+                }
                 if (!c) {
                     reject(s, h, ev.peer, "server full");
                     break;
@@ -525,6 +614,7 @@ static void poll_network(Server *s)
                 c->used = true;
                 c->host = h;
                 c->peer = ev.peer;
+                c->addr = ev.addr;
                 break;
             case NET_RECEIVE:
                 if (c) handle_packet(s, c, ev.data, ev.len);
@@ -647,6 +737,8 @@ static void step(Server *s)
 
 uint64_t server_update(Server *s, uint64_t now_ns)
 {
+    s->now_ns = now_ns;
+    check_bans(s, now_ns);
     poll_network(s);
     if (s->discovery) {
         ServerInfo info;

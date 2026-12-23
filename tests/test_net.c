@@ -6,6 +6,7 @@
 #include "net/client.h"
 #include "net/enet_host.h"
 #include "net/loopback.h"
+#include "server/banlist.h"
 #include "server/server.h"
 
 #include <stdio.h>
@@ -536,6 +537,99 @@ static void test_kick_idle(const char *levels)
     server_destroy(s);
 }
 
+static void nap_ms(long ms)
+{
+    struct timespec ts = { 0, ms * 1000000L };
+    nanosleep(&ts, NULL);
+}
+
+static void test_banlist_parse(void)
+{
+    uint32_t net, mask;
+    CHECK(banlist_parse_line("203.0.113.7", &net, &mask) == 1 && net == 0xcb007107u && mask == 0xffffffffu);
+    CHECK(banlist_parse_line("  10.1.2.3/8   # a comment\n", &net, &mask) == 1 && net == 0x0a000000u &&
+          mask == 0xff000000u);
+    CHECK(banlist_parse_line("0.0.0.0/0", &net, &mask) == 1 && net == 0 && mask == 0);
+    CHECK(banlist_parse_line("1.2.3.4/32\r\n", &net, &mask) == 1 && net == 0x01020304u);
+    CHECK(banlist_parse_line("", &net, &mask) == 0 && banlist_parse_line("  # x\n", &net, &mask) == 0);
+    static const char *const BAD[] = { "1.2.3", "1.2.3.256", "1.2.3.4/33", "1.2.3.4 x", "host.example",
+                                       "1.2.3.4/", "01234.1.1.1", "::1", "-1.2.3.4" };
+    for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) CHECK(banlist_parse_line(BAD[i], &net, &mask) == -1);
+    BanList b = { 0 };
+    b.net[0] = 0x0a000000u, b.mask[0] = 0xff000000u, b.count = 1;
+    CHECK(banlist_has(&b, 0x0a0b0c0du) && !banlist_has(&b, 0x0b000000u) && !banlist_has(&b, 0));
+}
+
+/* --ban over ENet on 127.0.0.1: a listed address is refused at the door, and one added to the
+ * file while in the game is removed; both are told why. */
+static void test_ban(const char *levels, const char *ban_path)
+{
+    const uint16_t port = 26591;
+    char err[256];
+    FILE *f = fopen(ban_path, "w");
+    CHECK(f != NULL);
+    if (!f) return;
+    fprintf(f, "# test\n192.0.2.0/24\n");
+    fclose(f);
+    ServerConfig cfg = { 0 };
+    cfg.opt = (GameOptions){ MODE_DEATHMATCH, false, true, 4 };
+    snprintf(cfg.levels_dir, sizeof cfg.levels_dir, "%s", levels);
+    cfg.first_level = 1;
+    cfg.last_level = 32;
+    snprintf(cfg.ban_file, sizeof cfg.ban_file, "%s", ban_path);
+    NetHost *host = enet_server_host(port, 8, err, sizeof err);
+    if (!host) {
+        printf("ban: skipped (%s)\n", err);
+        return;
+    }
+    Server *s = server_create(&cfg);
+    CHECK(s && server_add_host(s, host));
+    static Bot a;
+    static const char *const NAMES[2] = { "NET1", "NET2" };
+    const uint64_t step = 1000000000ull / SIM_HZ;
+    uint64_t now = server_clock_ns();
+    memset(&a, 0, sizeof a);
+    NetHost *ch = enet_client_host("127.0.0.1", port, err, sizeof err);
+    CHECK(ch != NULL);
+    netclient_init(&a.nc, ch, 1, NAMES);
+    int f2;
+    for (f2 = 0; f2 < 120 && a.nc.state != NC_JOINED; f2++, now += step) { /* not listed: joins */
+        server_update(s, now);
+        netclient_poll(&a.nc, &HANDLERS, &a.m, now);
+        nap_ms(1);
+    }
+    CHECK(a.nc.state == NC_JOINED);
+    f = fopen(ban_path, "a"); /* ban it while in the game: removed at the next check */
+    CHECK(f != NULL);
+    if (f) {
+        fprintf(f, "127.0.0.1\n");
+        fclose(f);
+    }
+    for (f2 = 0; f2 < 4 * SIM_HZ && a.nc.state == NC_JOINED; f2++, now += step) {
+        server_update(s, now);
+        netclient_poll(&a.nc, &HANDLERS, &a.m, now);
+        nap_ms(1);
+    }
+    CHECK(a.nc.state == NC_REJECTED && strcmp(a.nc.reject_reason, "Banned from this server") == 0);
+    netclient_close(&a.nc);
+    /* and again: refused at the door */
+    memset(&a, 0, sizeof a);
+    ch = enet_client_host("127.0.0.1", port, err, sizeof err);
+    CHECK(ch != NULL);
+    netclient_init(&a.nc, ch, 1, NAMES);
+    for (f2 = 0; f2 < 120 && a.nc.state != NC_REJECTED && a.nc.state != NC_CLOSED; f2++, now += step) {
+        server_update(s, now);
+        netclient_poll(&a.nc, &HANDLERS, &a.m, now);
+        nap_ms(1);
+    }
+    CHECK(a.nc.state == NC_REJECTED && strcmp(a.nc.reject_reason, "Banned from this server") == 0);
+    printf("ban: removed in the game and refused at the door\n");
+    netclient_close(&a.nc);
+    server_update(s, now);
+    server_destroy(s);
+    remove(ban_path);
+}
+
 /* Two clients over ENet on this machine, one of them found by LAN discovery. */
 static void test_enet(const char *levels)
 {
@@ -655,7 +749,13 @@ int main(int argc, char **argv)
     test_lobby(argv[1]);
     test_auto_continue(argv[1]);
     test_kick_idle(argv[1]);
+    test_banlist_parse();
     test_enet(argv[1]);
+    {
+        char ban_path[64];
+        snprintf(ban_path, sizeof ban_path, "test_net_bans_%ld.txt", (long)time(NULL));
+        test_ban(argv[1], ban_path);
+    }
     printf("%d failures\n", g_failures);
     return g_failures != 0;
 }

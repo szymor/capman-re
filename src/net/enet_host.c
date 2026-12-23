@@ -62,6 +62,7 @@ static bool eh_poll(NetHost *h, NetEvent *ev)
         case ENET_EVENT_TYPE_CONNECT:
             e->connected = true;
             ev->type = NET_CONNECT;
+            ev->addr = ENET_NET_TO_HOST_32(ee.peer->address.host);
             return true;
         case ENET_EVENT_TYPE_DISCONNECT:
             ev->type = NET_DISCONNECT;
