@@ -67,7 +67,8 @@ void netclient_init(NetClient *c, NetHost *host, int n, const char *const names[
 void netclient_close(NetClient *c);
 /* Handle everything received; now_ns is a monotonic clock. */
 void netclient_poll(NetClient *c, const NetClientHandlers *h, void *ud, uint64_t now_ns);
-/* The local players' input now; sent once per simulation step that has come due. */
+/* The local players' input now, one per simulation step that has come due; sent every
+ * NET_INPUT_EVERY steps over a network, every step over a local link. */
 void netclient_input(NetClient *c, const uint8_t input[], uint64_t now_ns);
 void netclient_confirm(NetClient *c);
 void netclient_start(NetClient *c);

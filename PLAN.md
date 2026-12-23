@@ -199,6 +199,16 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
 
   - Input round trip, prediction and how late events arrive are unchanged. The cost is the drawing: others are shown 11–16 ms further behind. The good-path check in `test_lag` allows 50 ms of view delay instead of 30.
   - A host now needs about 90 kbit/s of upload for three remote players (450 at the start of this phase). Up is now the larger direction: 30 kbit/s, an input packet every step carrying the last 8 inputs.
+- **Inputs every other step over a network:** a remote client sends `C_INPUT` every other step (`NET_INPUT_EVERY`), carrying the last 16 inputs (8 before); a local client still sends every step. With 8, the bursts of loss on mobile lost all the packets of an 8-input window much more often at 30 packets a second (12–24 inputs missing per bot instead of 0–1); 16 covers 8 packets in a row again.
+
+  | per remote client | every step, 8 inputs | every other step, 16 inputs |
+  |---|---|---|
+  | up | 30 kbit/s | 17 kbit/s |
+  | input round trip, broadband / mobile | 38 / 308 ms | 55 / 306 ms |
+  | inputs missing on mobile, per bot | 0–1 | 0–6 |
+  | steps starved on mobile | 1.5% | 2.2% |
+
+  - The cost is a step of input delay on steady paths: the server uses inputs at a steady delay, and that delay must cover the input that waited a step to be sent, so its partner waits too. Your own player is predicted, so you do not feel it; the others see your moves 17 ms later. On jittery paths the jitter buffer already held that much, so nothing changes there. Prediction is unchanged. Protocol version 5 (an older server refuses 16 inputs).
 
 ## Layout
 ```

@@ -207,7 +207,7 @@ void netclient_input(NetClient *c, const uint8_t input[], uint64_t now_ns)
         c->next_input_ns += (uint64_t)STEP_NS;
         due = true;
     }
-    if (!due) return;
+    if (!due || (!c->host->local && c->seq % NET_INPUT_EVERY)) return; /* the next packet brings it */
     int count = c->seq < NET_INPUT_MAX ? (int)c->seq : NET_INPUT_MAX;
     uint8_t in[NET_INPUT_MAX][NET_MAX_LOCAL];
     for (int i = 0; i < count; i++)

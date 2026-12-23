@@ -23,13 +23,15 @@
 #include "net/wire.h"
 #include "sim/game.h"
 
-#define PROTOCOL_VERSION 4
+#define PROTOCOL_VERSION 5
 #define NET_NAME_MAX     16 /* including the terminator */
 #define NET_MAX_LOCAL    2  /* players per client (hotseat) */
 #define NET_PACKET_MAX   (64 * 1024)
-#define NET_INPUT_MAX    8  /* inputs per C_INPUT: the newest and the ones before it */
+#define NET_INPUT_MAX    16 /* inputs per C_INPUT: the newest and the ones before it (8 packets) */
 #define NET_SNAPSHOT_EVERY 2 /* steps between snapshots over a network (30 a second); a local
                                  client (NetHost.local) gets one every step */
+#define NET_INPUT_EVERY 2    /* steps between C_INPUT packets over a network (each carries the
+                                 last NET_INPUT_MAX inputs); every step over a local link */
 #define NET_SNAPSHOT_EVENTS 512 /* events per snapshot at most; the rest follow in the next */
 
 typedef enum MsgId {
