@@ -10,12 +10,13 @@
 #define MAX_LERP 24 /* px; a sprite that moved further (wrap-around, respawn) jumps */
 
 /* The view delay: other objects are drawn this far behind the server's newest step, so that
- * the next snapshot has nearly always arrived. It is the 98th percentile of how far the newest
- * snapshot lagged at the drawn frames, sampled as the most per 1/60 s whatever the display rate,
- * over the last NC_LATE samples, which covers late and lost snapshots alike; a fixed multiple of the mean lateness fell short on jittery paths. Changes
- * are eased in by slowing or speeding up playback, so nothing jumps back. */
+ * the next snapshot has nearly always arrived. It is the most the newest snapshot lagged at the
+ * drawn frames over the last NC_LATE samples (about 1 s; sampled as the most per 1/60 s whatever
+ * the display rate), plus a margin, which covers late and lost snapshots alike. Changes are eased
+ * in by playing at 90-110% speed, so nothing jumps back. Tuned on the lag scenarios
+ * (tests/test_lag.c) over several seeds: a 98th percentile over 2 s held a frame more often and
+ * kept a stall's delay for longer (PLAN.md, phase 11); faster easing only hides holds as pauses. */
 #define VIEW_DELAY_MAX (18 * STEP_NS) /* 300 ms */
-#define VIEW_PERCENTILE 0.98
 #define VIEW_SLOWER 0.1 /* the delay grows by at most this share of the time passed */
 #define VIEW_FASTER 0.1 /* and shrinks by at most this share */
 
@@ -281,12 +282,6 @@ static const View *with_prediction(NetClient *c, const View *v)
     return o;
 }
 
-static int cmp_float(const void *a, const void *b)
-{
-    float x = *(const float *)a, y = *(const float *)b;
-    return (x > y) - (x < y);
-}
-
 /* See VIEW_DELAY_MAX. */
 static double view_delay(NetClient *c, uint64_t now_ns)
 {
@@ -297,10 +292,9 @@ static double view_delay(NetClient *c, uint64_t now_ns)
         c->late_sample_ns = now_ns;
         c->late_max = -1e30f;
         int n = c->late_count < NC_LATE ? (int)c->late_count : NC_LATE;
-        static float sorted[NC_LATE];
-        memcpy(sorted, c->late_ns, (size_t)n * sizeof sorted[0]);
-        qsort(sorted, (size_t)n, sizeof sorted[0], cmp_float);
-        double target = sorted[(int)(VIEW_PERCENTILE * (n - 1))] + 3e6; /* a margin */
+        float most = c->late_ns[0];
+        for (int i = 1; i < n; i++) most = c->late_ns[i] > most ? c->late_ns[i] : most;
+        double target = most + 3e6; /* a margin */
         c->delay_target = target < STEP_NS ? STEP_NS : target > VIEW_DELAY_MAX ? VIEW_DELAY_MAX : target;
     }
     double target = c->delay_target;

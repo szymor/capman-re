@@ -220,7 +220,20 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
   | steps starved | 1.22% | 1.39% |
   | predictions exact | 96.5% | 96.9% |
 
-  - Not yet re-tuned on the corrected simulator: the view delay (percentile, margin, window), which was tuned on the old one too.
+- **View delay re-tuned** on the corrected simulator: 2,072 settings (percentile 0.90–1.0, window 24–512 samples, margin 0–10 ms, easing rates 0.02–2.0) over every scenario on two seeds; candidates checked on four more.
+  - Easing faster than 10% of the time passed only hides holds: at 100% the view stops instead of running past the newest snapshot, which looks the same but is not counted. The 90–110% playback limit stays.
+  - Within it, the delay is now the most the newest snapshot lagged over the last second (`NC_LATE` 64), plus 3 ms, instead of the 98th percentile over 2 s. No sort per sample any more.
+
+  | 4 seeds the sweeps did not use | 98th percentile, 2 s | most, 1 s |
+  |---|---|---|
+  | frames held, all lagged bots | 2.08% | 1.54% |
+  | others drawn behind, all lagged bots | 64.9 ms | 66.7 ms |
+  | Wi-Fi/DSL: held, behind | 2.3%, 59 ms | 1.2%, 68 ms |
+  | mobile: held, behind | 3.5%, 116 ms | 2.7%, 126 ms |
+  | 500 ms stalls: held, behind | 4.9%, 96 ms | 4.4%, 68 ms |
+  | broadband: held, behind | 0.2%, 36 ms | 0.1%, 37 ms |
+
+  - Fewer frames held in every scenario; the price is about 10 ms more delay on Wi-Fi and mobile. A 24-sample window with a 6 ms margin had a lower average delay but held more on mobile.
 
 ## Layout
 ```

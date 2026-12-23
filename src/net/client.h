@@ -11,7 +11,7 @@
 
 #define NC_HISTORY 32 /* snapshots kept for interpolation, and as bases for the next ones */
 #define NC_INPUTS  64 /* inputs kept for prediction (about 1 s) */
-#define NC_LATE    128 /* lateness samples for the view delay: about 2 s, one per 1/60 s */
+#define NC_LATE    64  /* lateness samples for the view delay: about 1 s, one per 1/60 s */
 
 typedef enum NetClientState {
     NC_CONNECTING, /* waiting for S_WELCOME */
