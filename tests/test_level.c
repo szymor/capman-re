@@ -72,9 +72,13 @@ int main(int argc, char **argv)
             compare_original(&lv, path);
         }
     }
-    /* the new test levels: other widths, drawn centred */
+    /* the new test levels (other widths, drawn centred), and custom levels made for the original
+     * (github.com/szymor/misc, capman-levels), converted */
     static const struct { const char *file; int w; } NEW[] = {
-        { "custom_wide_awake.txt", 32 }, { "custom_twin_chambers.txt", 28 }, { "custom_narrow_escape.txt", 13 } };
+        { "custom_wide_awake.txt", 32 }, { "custom_twin_chambers.txt", 28 }, { "custom_narrow_escape.txt", 13 },
+        { "custom_avantgarde.txt", 21 }, { "custom_holycrap.txt", 21 },      { "custom_labyrinth.txt", 21 },
+        { "custom_longway.txt", 21 },    { "custom_love.txt", 21 },          { "custom_minefield.txt", 21 },
+        { "custom_spiral.txt", 21 } };
     for (size_t i = 0; i < sizeof NEW / sizeof NEW[0]; i++) {
         LevelData lv;
         snprintf(path, sizeof path, "%s/%s", argv[1], NEW[i].file);
