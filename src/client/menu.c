@@ -137,11 +137,12 @@ static void load_preview(int index)
 /* The thumbnail. Gfx_LoadThumbnail 0x40b110 draws the level at half size (12 px a tile) at
  * (450, 200): walls in the level's colour, floor everywhere else, capsules left out, mines
  * drawn. Here the same picture is built at full size and scaled to fill the free area right of
- * the list, below the logo, keeping its proportions. */
+ * the list, keeping its proportions, centred on the screen's middle like the list box (the logo
+ * is left out on this page). */
 #define THUMB_X0 (UI_X0 + BOX_X + 270 + 20) /* right of the custom level list */
 #define THUMB_X1 (CANVAS_W - 20)
-#define THUMB_Y0 165 /* below the logo */
-#define THUMB_Y1 585
+#define THUMB_Y0 90 /* 420 px high at most, centred on y 300 */
+#define THUMB_Y1 510
 
 static void build_thumb(void)
 {
@@ -880,7 +881,8 @@ static void poll_games(void)
 MenuResult menu_frame(float dt, MenuChoice *choice)
 {
     handle_keys();
-    ui_draw_background();
+    if (M.page == PAGE_CUSTOM) ui_draw_background_plain(); /* no logo: the thumbnail has the room */
+    else ui_draw_background();
     if (M.page != PAGE_CREDITS && M.have_box) {
         draw_values();
         framebox_draw(&M.box, UI_X0 + BOX_X, (int)M.y, UI_HALF);
