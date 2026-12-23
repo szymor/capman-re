@@ -471,7 +471,7 @@ static void draw_values(void)
 
 static void show_error(const char *l1, const char *l2, const char *l3)
 {
-    if (M.error_open || !framebox_create(&M.error, 400, 200, WALL_RED, false)) return;
+    if (M.error_open || !framebox_create(&M.error, 400, 200, WALL_RED, true)) return;
     audio_play(SND_ERROR);
     framebox_begin(&M.error);
     const char *lines[3] = { l1, l2, l3 };
@@ -928,7 +928,7 @@ MenuResult menu_frame(float dt, MenuChoice *choice)
     if (M.page == PAGE_CUSTOM && M.mode != MODE_SLIDE_OUT && M.mode != MODE_SLIDE_IN) draw_preview();
     if (M.page == PAGE_GAMES && M.mode != MODE_SLIDE_OUT) poll_games();
     if (M.mode != MODE_CREDITS) cursor_update(&M.cursor, dt);
-    if (M.error_open) framebox_draw(&M.error, UI_X0 + 200, 200, 255);
+    if (M.error_open) framebox_draw(&M.error, UI_X0 + 200, 200, UI_HALF);
 
     if (M.quit) return MENU_QUIT;
     if (M.start) {
