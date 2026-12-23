@@ -144,7 +144,14 @@ output, and stops cleanly on Ctrl+C (SIGINT) or SIGTERM. LAN search uses UDP por
 the internet join by address and need only the game port. Behind a router, forward that UDP port to the
 server.
 
-### What it does on its own, and what it doesn't
+A public server might use most of the options below:
+
+```bash
+CAPMAN_SERVER_PASSWORD='friends only' build/capman-server --mode deathmatch --name "Capman night" \
+  --no-discovery --auto-continue 15 --kick-idle 120 --ban bans.txt --supervise
+```
+
+### Running unattended
 
 The server keeps running across matches without anyone tending it:
 
@@ -162,18 +169,15 @@ public server an idle host holds everyone up at the end of each level.
 
 `--auto-continue N` fixes that: after N seconds of waiting, the server goes on as if the host had pressed
 Enter, and logs "continuing without the host". Time spent paused does not count. The host can still press
-Enter sooner. A game started from the game's own menu always waits, as the original did. For a public
-server, for example:
-
-```bash
-build/capman-server --mode deathmatch --no-discovery --auto-continue 15 --kick-idle 120
-```
+Enter sooner. A game started from the game's own menu always waits, as the original did.
 
 `--kick-idle N` removes a player who has walked away, so they no longer take up a place or stand still as
 a target. Only time in play counts: not GET READY, the summaries or pauses. A removed player is taken back
 to the menu with "Removed from the game: Idle for too long", and can join again. If the host is removed,
 the player who has been there longest takes over. A computer with two players on it counts as idle only
 when neither of them moves.
+
+### Keeping players out
 
 `--ban FILE` keeps players out by their IPv4 address. The file holds one address (`203.0.113.7`) or range
 (`203.0.113.0/24`) a line, with `#` comments:
@@ -187,9 +191,10 @@ when neither of them moves.
 
 The server reads the file again within 2 seconds of a change, so you can edit it while the server runs.
 Anyone already in the game whose address is added is removed. A banned player sees "Banned from this
-server". The log shows each player's address when they join, and each address refused or removed. Lines that are
-not an address or range are reported and skipped. A ban file that cannot be read stops the server from
-starting.
+server". The log shows each player's address when they join, and each address refused or removed.
+Lines that are not an address or range are reported and skipped. A ban file that cannot be read stops
+the server from starting. Bans are by address only: players behind one shared address (a household, some
+mobile networks) are banned together, and a player with a new address gets in again.
 
 `--password TEXT` makes players enter the password as JOIN PASSWORD in the game's NETWORK SETTINGS
 before joining. Without it they see "This game needs a password", and with a wrong one, "Wrong password".
@@ -205,6 +210,8 @@ The password travels unencrypted, like the rest of the game's traffic, and the g
 in `settings.cfg`. It keeps strangers out of a game; it is no place for a password you use anywhere else.
 A game hosted from the game's own menu has no password.
 
+### Restarting after a crash
+
 `--supervise` keeps the server up through crashes. `capman-server` then runs the server as a child
 process and starts it again when it crashes, after 1 second, then 2, 4 and so on up to a minute while it
 keeps crashing soon after starting. The log says why each time:
@@ -218,12 +225,10 @@ clean exit of the child. The child does not outlive the supervisor. Options that
 use, stop it at once rather than over and over. Under systemd or Docker, their own restart setting
 (`Restart=on-failure`, `--restart on-failure`) does the same job, and `--supervise` is not needed.
 
-Other things it lacks:
+### What it lacks
 
 - One match per server, of at most 4 players. Run more servers on other ports for more.
-- No admin commands or player limit below 4. Bans are by address only: players behind one
-  shared address (a household, some mobile networks) are banned together, and a player with a new
-  address gets in again.
+- No admin commands, and no player limit below 4.
 - Nothing starts it when the machine boots. Use systemd, Docker, Task Scheduler or the like for that.
 
 ## Developing
