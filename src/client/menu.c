@@ -928,7 +928,9 @@ MenuResult menu_frame(float dt, MenuChoice *choice)
     if (M.page == PAGE_CUSTOM && M.mode != MODE_SLIDE_OUT && M.mode != MODE_SLIDE_IN) draw_preview();
     if (M.page == PAGE_GAMES && M.mode != MODE_SLIDE_OUT) poll_games();
     if (M.mode != MODE_CREDITS) cursor_update(&M.cursor, dt);
-    if (M.error_open) framebox_draw(&M.error, UI_X0 + 200, 200, UI_HALF);
+    /* stronger than the other windows (UI_HALF): it usually covers the menu box, whose text
+     * would show through its own */
+    if (M.error_open) framebox_draw(&M.error, UI_X0 + 200, 200, 204);
 
     if (M.quit) return MENU_QUIT;
     if (M.start) {
