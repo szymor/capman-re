@@ -49,6 +49,25 @@ To install, run `cmake --install build`, which puts the binaries in `bin/` and t
 The script passes `-DCAPMAN_REQUIRE_ENET=OFF`, so a package built without ENet has no network play. Add
 `-DCAPMAN_REQUIRE_ENET=ON` to make a missing ENet an error.
 
+If ENet for mingw-w64 is not packaged for your distribution, a static build of its source works. Unpack
+ENet 1.3.18, compile it, and point the script at the result:
+
+```bash
+mkdir -p ~/enet-win/lib/pkgconfig && cp -r enet-1.3.18/include ~/enet-win/
+for f in callbacks compress host list packet peer protocol unix win32; do
+  x86_64-w64-mingw32-gcc -O2 -Ienet-1.3.18/include -c enet-1.3.18/$f.c -o /tmp/enet-$f.o
+done
+x86_64-w64-mingw32-ar rcs ~/enet-win/lib/libenet.a /tmp/enet-*.o
+printf 'prefix=%s\nName: libenet\nDescription: ENet\nVersion: 1.3.18\nCflags: -I${prefix}/include\nLibs: -L${prefix}/lib -lenet -lws2_32 -lwinmm\n' \
+  ~/enet-win > ~/enet-win/lib/pkgconfig/libenet.pc
+PKG_CONFIG_PATH_CUSTOM=~/enet-win/lib/pkgconfig tools/package-windows.sh \
+  -DCAPMAN_REQUIRE_ENET=ON -DCMAKE_FIND_ROOT_PATH=$HOME/enet-win
+```
+
+`PKG_CONFIG_PATH_CUSTOM` is for the `x86_64-w64-mingw32-pkg-config` wrapper; without the wrapper, use
+`PKG_CONFIG_PATH`. `CMAKE_FIND_ROOT_PATH` lets the cross build look for libraries there too. The tests
+run under Wine, when it is installed: `ctest --test-dir build-win`.
+
 ## Playing
 
 ```bash

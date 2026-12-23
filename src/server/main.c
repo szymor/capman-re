@@ -51,6 +51,9 @@
 #endif
 
 static volatile sig_atomic_t g_stop;
+#ifdef _WIN32
+static HANDLE g_stop_event; /* --supervise child: set by the supervisor to stop it cleanly */
+#endif
 
 static void on_signal(int sig)
 {
@@ -65,7 +68,9 @@ static void on_signal(int sig)
  * after 1 s, doubling up to RESTART_MAX_S while it keeps failing within RESTART_RESET_S of its
  * start. SIGINT or SIGTERM to the supervisor is passed on and stops both. On POSIX the child is
  * a fork (on Linux it dies with the supervisor); on Windows it is the same command line started
- * again with CAPMAN_SUPERVISED set, in a job that closes with the supervisor. */
+ * again with CAPMAN_SUPERVISED set to an inherited event, which the supervisor sets to stop it
+ * (a Ctrl+C reaches both, but a service manager or a closed window reaches only the supervisor),
+ * in a job that closes with the supervisor. */
 #define RESTART_MAX_S   60
 #define RESTART_RESET_S 60
 
@@ -91,8 +96,20 @@ static BOOL WINAPI on_console(DWORD type)
 /* Returns the supervisor's exit code, or -1 in the child, which goes on to run the server. */
 static int supervise(void)
 {
-    if (getenv("CAPMAN_SUPERVISED")) return -1;
-    SetEnvironmentVariableA("CAPMAN_SUPERVISED", "1");
+    const char *marker = getenv("CAPMAN_SUPERVISED");
+    if (marker) {
+        g_stop_event = (HANDLE)(uintptr_t)strtoull(marker, NULL, 10);
+        return -1;
+    }
+    SECURITY_ATTRIBUTES inherit = { sizeof inherit, NULL, TRUE };
+    HANDLE stop = CreateEventA(&inherit, TRUE, FALSE, NULL);
+    if (!stop) {
+        log_line("cannot start the server (error %lu)", (unsigned long)GetLastError());
+        return 1;
+    }
+    char value[32];
+    snprintf(value, sizeof value, "%llu", (unsigned long long)(uintptr_t)stop);
+    SetEnvironmentVariableA("CAPMAN_SUPERVISED", value);
     SetConsoleCtrlHandler(on_console, TRUE);
     HANDLE job = CreateJobObjectA(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = { 0 };
@@ -113,8 +130,10 @@ static int supervise(void)
         log_line("supervising the server (process %lu)", (unsigned long)pi.dwProcessId);
         ULONGLONG start = GetTickCount64();
         while (WaitForSingleObject(pi.hProcess, 100) == WAIT_TIMEOUT)
-            if (g_stop && WaitForSingleObject(pi.hProcess, 5000) == WAIT_TIMEOUT)
-                TerminateProcess(pi.hProcess, 0); /* it did not stop on the Ctrl+C */
+            if (g_stop) {
+                SetEvent(stop);
+                if (WaitForSingleObject(pi.hProcess, 5000) == WAIT_TIMEOUT) TerminateProcess(pi.hProcess, 0);
+            }
         DWORD code = 1;
         GetExitCodeProcess(pi.hProcess, &code);
         CloseHandle(pi.hProcess);
@@ -328,7 +347,11 @@ int main(int argc, char **argv)
         fprintf(stderr, "capman-server: cannot find the levels; use --levels DIR\n");
         return 1;
     }
-    setvbuf(stdout, NULL, _IOLBF, 0);
+#ifndef _WIN32
+    setvbuf(stdout, NULL, _IOLBF, 0); /* Microsoft's C runtime has no line buffering, and takes
+                                         size 0 as an invalid argument, which ends the program;
+                                         the server loop flushes there instead */
+#endif
 
     const char *env_password = getenv("CAPMAN_SERVER_PASSWORD");
     if (!cfg.password[0] && env_password && env_password[0]) {
@@ -380,7 +403,11 @@ int main(int argc, char **argv)
     printf("\n");
 
     while (!g_stop) {
+#ifdef _WIN32
+        if (g_stop_event && WaitForSingleObject(g_stop_event, 0) == WAIT_OBJECT_0) break;
+#endif
         uint64_t next = server_update(s, server_clock_ns());
+        fflush(stdout); /* Windows has no line buffering: keep a log file up to date */
         uint64_t now = server_clock_ns();
         if ((int64_t)(next - now) > 0) {
             /* wake a little more often than the step rate so input is not held for a whole step */

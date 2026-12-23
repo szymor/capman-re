@@ -11,7 +11,10 @@ endif()
 
 set(CMAKE_C_COMPILER ${MINGW_TRIPLET}-gcc)
 set(CMAKE_RC_COMPILER ${MINGW_TRIPLET}-windres)
-set(CMAKE_FIND_ROOT_PATH ${MINGW_PREFIX})
+# More prefixes, such as an ENet built for mingw-w64 elsewhere, can be given with
+# -DCMAKE_FIND_ROOT_PATH=dir;... (and their pkg-config files with PKG_CONFIG_PATH_CUSTOM or
+# PKG_CONFIG_PATH): they are kept, and the mingw tree added.
+list(APPEND CMAKE_FIND_ROOT_PATH ${MINGW_PREFIX})
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
