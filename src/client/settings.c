@@ -100,6 +100,7 @@ static void parse_line(Settings *s, char *line, int *best_rows)
     else if (!strcmp(key, "net_local_players")) s->net_local_players = SDL_clamp(v, 1, 2);
     else if (!strcmp(key, "net_game_name")) copy_name(s->net_game_name, val);
     else if (!strcmp(key, "net_address")) snprintf(s->net_address, sizeof s->net_address, "%s", val);
+    else if (!strcmp(key, "net_password")) snprintf(s->net_password, sizeof s->net_password, "%s", val);
     else if (!strcmp(key, "net_port")) s->net_port = v >= 1 && v <= 65535 ? v : 26500;
     else if (!strcmp(key, "net_bugs")) s->net_bugs = v != 0;
     else if (!strcmp(key, "net_dm_minutes")) s->net_dm_minutes = SDL_clamp(v & ~1, 2, 30);
@@ -167,6 +168,7 @@ bool settings_save(void)
             s->net_game_name);
     fprintf(f, "net_address = %s\nnet_port = %d\nnet_bugs = %d\nnet_dm_minutes = %d\n", s->net_address, s->net_port,
             s->net_bugs, s->net_dm_minutes);
+    fprintf(f, "net_password = %s\n", s->net_password);
     for (int i = 0; i < BEST_SCORES; i++)
         fprintf(f, "best = %u %u %s\n", s->best[i].score, s->best[i].level, s->best[i].name);
     return fclose(f) == 0;

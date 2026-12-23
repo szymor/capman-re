@@ -23,8 +23,9 @@
 #include "net/wire.h"
 #include "sim/game.h"
 
-#define PROTOCOL_VERSION 5
+#define PROTOCOL_VERSION 6
 #define NET_NAME_MAX     16 /* including the terminator */
+#define NET_PASSWORD_MAX 32 /* including the terminator; capman-server --password */
 #define NET_MAX_LOCAL    2  /* players per client (hotseat) */
 #define NET_PACKET_MAX   (64 * 1024)
 #define NET_INPUT_MAX    16 /* inputs per C_INPUT: the newest and the ones before it (8 packets) */
@@ -159,7 +160,7 @@ void view_add_sprite(View *v, int id, const Sprite *s, uint8_t flags);
 bool event_is_level_event(const GameEvent *e);
 
 /* Encoders: return the packet length, or 0 if it does not fit in cap. */
-size_t msg_hello(uint8_t *buf, size_t cap, int n, const char *const names[]);
+size_t msg_hello(uint8_t *buf, size_t cap, int n, const char *const names[], const char *password);
 size_t msg_input(uint8_t *buf, size_t cap, uint32_t seq, uint32_t snapshot, uint32_t events, int n, int count,
                  const uint8_t input[][NET_MAX_LOCAL]);
 size_t msg_simple(uint8_t *buf, size_t cap, MsgId id); /* C_CONFIRM, C_START */
@@ -177,7 +178,8 @@ size_t msg_snapshot(uint8_t *buf, size_t cap, const View *v, const View *base, c
 bool snapshot_peek(const uint8_t *data, size_t len, uint16_t *level_id, uint32_t *base_frame);
 
 /* Decoders: read the body after the id byte; return false on malformed input. */
-bool read_hello(Reader *r, int *version, int *n, char names[][NET_NAME_MAX]);
+/* *version is set even when the rest does not parse (an older client's hello). */
+bool read_hello(Reader *r, int *version, int *n, char names[][NET_NAME_MAX], char password[NET_PASSWORD_MAX]);
 bool read_input(Reader *r, uint32_t *seq, uint32_t *snapshot, uint32_t *events, int *n, int *count,
                 uint8_t input[NET_INPUT_MAX][NET_MAX_LOCAL]);
 bool read_pause(Reader *r, bool *on);

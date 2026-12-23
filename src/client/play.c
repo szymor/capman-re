@@ -126,6 +126,7 @@ bool play_start(const PlayOptions *opt)
     }
     const char *names[NET_MAX_LOCAL] = { g_settings.names[0], g_settings.names[1] };
     netclient_init(&P.net, client_end, SDL_clamp(opt->players, 1, NET_MAX_LOCAL), names);
+    if (opt->kind == PLAY_JOIN) netclient_set_password(&P.net, g_settings.net_password);
     if (P.server && !server_thread_start(P.server)) {
         netclient_close(&P.net);
         server_destroy(P.server);

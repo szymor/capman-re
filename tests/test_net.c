@@ -183,11 +183,12 @@ static void test_round_trips(void)
 
     /* hello, welcome, input, roster */
     const char *names[2] = { "ALICE", "A NAME LONGER THAN SIXTEEN" };
-    char got[NET_MAX_LOCAL][NET_NAME_MAX];
+    char got[NET_MAX_LOCAL][NET_NAME_MAX], pw[NET_PASSWORD_MAX];
     int version;
-    len = msg_hello(buf, sizeof buf, 2, names);
+    len = msg_hello(buf, sizeof buf, 2, names, "s3cret pass");
     r = reader(buf + 1, len - 1);
-    CHECK(read_hello(&r, &version, &n, got) && version == PROTOCOL_VERSION && n == 2);
+    CHECK(read_hello(&r, &version, &n, got, pw) && version == PROTOCOL_VERSION && n == 2);
+    CHECK(strcmp(pw, "s3cret pass") == 0);
     CHECK(strcmp(got[0], "ALICE") == 0 && strlen(got[1]) == NET_NAME_MAX - 1);
     uint8_t in[3][NET_MAX_LOCAL] = { { IN_UP | IN_FIRE, IN_DROP }, { 0, IN_LEFT }, { IN_RIGHT, 0 } };
     uint8_t in2[NET_INPUT_MAX][NET_MAX_LOCAL];
@@ -543,6 +544,37 @@ static void nap_ms(long ms)
     nanosleep(&ts, NULL);
 }
 
+/* cfg.password (capman-server --password): the right one joins; a wrong or missing one is
+ * refused, told why. */
+static void test_password(const char *levels)
+{
+    static const char *const TRIES[4] = { NULL, "wrong", "open sesame", "open sesame!" };
+    static const char *const WANT[4] = { "This game needs a password", "Wrong password", NULL, "Wrong password" };
+    ServerConfig cfg = { 0 };
+    cfg.opt = (GameOptions){ MODE_DEATHMATCH, false, true, 4 };
+    snprintf(cfg.levels_dir, sizeof cfg.levels_dir, "%s", levels);
+    cfg.first_level = 1;
+    cfg.last_level = 32;
+    snprintf(cfg.password, sizeof cfg.password, "%s", "open sesame");
+    Server *s = server_create(&cfg);
+    const uint64_t step = 1000000000ull / SIM_HZ;
+    uint64_t now = 1000000000ull;
+    for (int t = 0; t < 4; t++) {
+        static Bot b;
+        bot_join(&b, s, 1);
+        if (TRIES[t]) netclient_set_password(&b.nc, TRIES[t]);
+        for (int f = 0; f < 10; f++, now += step) {
+            server_update(s, now);
+            netclient_poll(&b.nc, &HANDLERS, &b.m, now);
+        }
+        if (WANT[t]) CHECK(b.nc.state == NC_REJECTED && strcmp(b.nc.reject_reason, WANT[t]) == 0);
+        else CHECK(b.nc.state == NC_JOINED);
+        netclient_close(&b.nc);
+        server_update(s, now);
+    }
+    server_destroy(s);
+}
+
 static void test_banlist_parse(void)
 {
     uint32_t net, mask;
@@ -750,6 +782,7 @@ int main(int argc, char **argv)
     test_auto_continue(argv[1]);
     test_kick_idle(argv[1]);
     test_banlist_parse();
+    test_password(argv[1]);
     test_enet(argv[1]);
     {
         char ban_path[64];

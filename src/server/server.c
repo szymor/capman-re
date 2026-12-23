@@ -413,7 +413,7 @@ static void check_bans(Server *s, uint64_t now_ns)
 }
 
 #define REFUSED_LOG_NS 60000000000ull
-static void log_refused(Server *s, uint32_t addr)
+static void log_refused(Server *s, uint32_t addr, const char *why)
 {
     int slot = 0; /* this address's, or the one logged longest ago */
     for (int i = 0; i < 8; i++) {
@@ -428,12 +428,26 @@ static void log_refused(Server *s, uint32_t addr)
         return;
     }
     if (s->refused[slot].addr == addr && s->refused[slot].unlogged > 0)
-        printf("refused a banned address: %s (and %d more times in the last minute)\n", addr_text(addr),
+        printf("refused %s: %s (and %d more times in the last minute)\n", why, addr_text(addr),
                s->refused[slot].unlogged);
-    else printf("refused a banned address: %s\n", addr_text(addr));
+    else printf("refused %s: %s\n", why, addr_text(addr));
     s->refused[slot].addr = addr;
     s->refused[slot].logged_ns = s->now_ns;
     s->refused[slot].unlogged = 0;
+}
+
+/* Compares the whole length, however early they differ, so the time taken tells nothing. */
+static bool same_password(const char *a, const char *b)
+{
+    unsigned char diff = 0;
+    bool end_a = false, end_b = false;
+    for (int i = 0; i < NET_PASSWORD_MAX; i++) {
+        unsigned char ca = end_a ? 0 : (unsigned char)a[i], cb = end_b ? 0 : (unsigned char)b[i];
+        end_a |= ca == 0;
+        end_b |= cb == 0;
+        diff |= (unsigned char)(ca ^ cb);
+    }
+    return diff == 0;
 }
 
 static Client *find_client(Server *s, int host, int peer)
@@ -452,11 +466,19 @@ static void reject(Server *s, int host, int peer, const char *reason)
 
 static void handle_hello(Server *s, Client *c, Reader *r)
 {
-    int version, n;
-    char names[NET_MAX_LOCAL][NET_NAME_MAX];
-    if (c->welcomed || !read_hello(r, &version, &n, names)) return;
-    if (version != PROTOCOL_VERSION) {
+    int version = 0, n;
+    char names[NET_MAX_LOCAL][NET_NAME_MAX], password[NET_PASSWORD_MAX] = { 0 };
+    bool good = read_hello(r, &version, &n, names, password);
+    if (c->welcomed) return;
+    if (version != PROTOCOL_VERSION) { /* before the rest: an older hello does not parse */
         reject(s, c->host, c->peer, "protocol version mismatch");
+        c->used = false;
+        return;
+    }
+    if (!good) return;
+    if (s->cfg.password[0] && !same_password(s->cfg.password, password)) {
+        if (s->cfg.log) log_refused(s, c->addr, password[0] ? "a wrong password" : "no password");
+        reject(s, c->host, c->peer, password[0] ? "Wrong password" : "This game needs a password");
         c->used = false;
         return;
     }
@@ -602,7 +624,7 @@ static void poll_network(Server *s)
                 for (int i = 0; i < SERVER_MAX_CLIENTS && !c; i++)
                     if (!s->clients[i].used) c = &s->clients[i];
                 if (banlist_has(&s->bans, ev.addr)) {
-                    if (s->cfg.log) log_refused(s, ev.addr);
+                    if (s->cfg.log) log_refused(s, ev.addr, "a banned address");
                     reject(s, h, ev.peer, "Banned from this server");
                     break;
                 }

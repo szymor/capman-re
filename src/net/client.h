@@ -31,6 +31,7 @@ typedef struct NetClient {
     char reject_reason[128];
     int n;                              /* local players */
     char names[NET_MAX_LOCAL][NET_NAME_MAX];
+    char password[NET_PASSWORD_MAX]; /* sent in the hello; netclient_set_password */
     uint8_t slots[NET_MAX_LOCAL];       /* player index of each local player */
     Roster roster;
     bool have_level;
@@ -64,6 +65,8 @@ typedef struct NetClient {
 
 /* Takes ownership of host. The hello goes out when the transport reports the connection. */
 void netclient_init(NetClient *c, NetHost *host, int n, const char *const names[]);
+/* The server's password (capman-server --password), if it has one. Call before it connects. */
+void netclient_set_password(NetClient *c, const char *password);
 void netclient_close(NetClient *c);
 /* Handle everything received; now_ns is a monotonic clock. */
 void netclient_poll(NetClient *c, const NetClientHandlers *h, void *ud, uint64_t now_ns);

@@ -19,6 +19,9 @@
  *   --kick-idle N     remove a player whose keys have not changed for N seconds of play
  *   --ban FILE        refuse the IPv4 addresses and ranges (a.b.c.d/n) listed in FILE, one a
  *                     line; read again when it changes, and anyone listed is removed
+ *   --password TEXT   players must give this password to join (up to 31 characters; the game's
+ *                     menu takes 24). Also read from CAPMAN_SERVER_PASSWORD, which keeps it out of
+ *                     the process list
  * SIGINT or SIGTERM stops it. */
 #define _POSIX_C_SOURCE 200809L
 #include "net/cthreads.h"
@@ -101,7 +104,8 @@ static int usage(void)
     fprintf(stderr, "usage: capman-server [--port N] [--mode coop|deathmatch|eatmatch] [--bugs yes|no]\n"
                     "                     [--blood yes|no] [--minutes N] [--first N] [--last N] [--level FILE]\n"
                     "                     [--levels DIR] [--name NAME] [--seed N] [--no-discovery]\n"
-                    "                     [--auto-continue SECONDS] [--kick-idle SECONDS] [--ban FILE]\n");
+                    "                     [--auto-continue SECONDS] [--kick-idle SECONDS] [--ban FILE]\n"
+                    "                     [--password TEXT]\n");
     return 2;
 }
 
@@ -162,6 +166,9 @@ int main(int argc, char **argv)
             int n = atoi(v);
             if (n < 10 || n > 86400) return usage();
             cfg.kick_idle_s = n;
+        } else if (!strcmp(a, "--password")) {
+            if (!v[0] || strlen(v) >= sizeof cfg.password) return usage();
+            snprintf(cfg.password, sizeof cfg.password, "%s", v);
         } else if (!strcmp(a, "--ban")) {
             snprintf(cfg.ban_file, sizeof cfg.ban_file, "%s", v);
         } else if (!strcmp(a, "--seed")) {
@@ -184,6 +191,11 @@ int main(int argc, char **argv)
     if (!host) {
         fprintf(stderr, "capman-server: %s\n", err);
         return 1;
+    }
+    const char *env_password = getenv("CAPMAN_SERVER_PASSWORD");
+    if (!cfg.password[0] && env_password && env_password[0]) {
+        if (strlen(env_password) >= sizeof cfg.password) return usage();
+        snprintf(cfg.password, sizeof cfg.password, "%s", env_password);
     }
     if (cfg.ban_file[0]) { /* a mistyped path would ban no one: say so now */
         FILE *f = fopen(cfg.ban_file, "r");
@@ -210,6 +222,7 @@ int main(int argc, char **argv)
            cfg.port, cfg.discoverable ? ", LAN discovery on" : "");
     if (cfg.auto_continue_s) printf(", continues without the host after %d s", cfg.auto_continue_s);
     if (cfg.kick_idle_s) printf(", removes players idle for %d s", cfg.kick_idle_s);
+    if (cfg.password[0]) printf(", password needed");
     printf("\n");
 
     while (!g_stop) {

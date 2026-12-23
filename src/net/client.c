@@ -34,6 +34,11 @@ void netclient_init(NetClient *c, NetHost *host, int n, const char *const names[
     c->predict = true;
 }
 
+void netclient_set_password(NetClient *c, const char *password)
+{
+    snprintf(c->password, sizeof c->password, "%s", password ? password : "");
+}
+
 void netclient_close(NetClient *c)
 {
     if (c->host) {
@@ -174,7 +179,7 @@ void netclient_poll(NetClient *c, const NetClientHandlers *h, void *ud, uint64_t
         case NET_CONNECT: {
             const char *names[NET_MAX_LOCAL];
             for (int i = 0; i < c->n; i++) names[i] = c->names[i];
-            size_t len = msg_hello(g_buf, sizeof g_buf, c->n, names);
+            size_t len = msg_hello(g_buf, sizeof g_buf, c->n, names, c->password);
             net_send(c->host, 0, true, g_buf, len);
             net_flush(c->host);
             break;

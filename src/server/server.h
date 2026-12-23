@@ -42,6 +42,8 @@ typedef struct ServerConfig {
                                        capman-server --kick-idle; the game leaves it 0 */
     char ban_file[1024];            /* IPv4 addresses and ranges refused (server/banlist.h), read
                                        again when it changes; empty: none. capman-server --ban */
+    char password[NET_PASSWORD_MAX]; /* a client must send it to join; empty: anyone may.
+                                        capman-server --password; the game leaves it empty */
 } ServerConfig;
 
 typedef struct Server Server;

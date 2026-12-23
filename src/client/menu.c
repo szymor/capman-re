@@ -203,7 +203,7 @@ static void build_page(int page)
     case PAGE_CUSTOM:
     case PAGE_GAMES: w = 270, h = 500, M.target_y = 50; break;
     case PAGE_MULTI: w = 400, h = 380; break;
-    case PAGE_NET_SETTINGS: w = 550, h = 200; break;
+    case PAGE_NET_SETTINGS: w = 550, h = 230; break;
     case PAGE_BEST: w = 452, h = 290; break;
     case PAGE_CREDITS:
         M.box_w = 700, M.box_h = 300;
@@ -295,7 +295,7 @@ static void build_page(int page)
         break;
     case PAGE_NET_SETTINGS:
         /* the original's connection type, modem, dial number and COM port rows are gone */
-        c->count = 3, c->top = 205;
+        c->count = 4, c->top = 205;
         M.back_page = PAGE_MULTI;
         snprintf(M.port_text, sizeof M.port_text, "%d", g_settings.net_port);
         text(w / 2 - 80, 5, "NETWORK SETTINGS");
@@ -304,6 +304,7 @@ static void build_page(int page)
         text(70, 90, "PORT NUMBER:");
         text(70, 120, "BUGS IN MULTIPLAYER GAME:");
         text(70, 150, "DEATHMATCH NEW LEVEL IN:");
+        text(70, 180, "JOIN PASSWORD:"); /* new: capman-server --password */
         break;
     case PAGE_GAMES: {
         static const char *const TITLES[3] = { "CO-OP GAMES:", "DEATHMATCH GAMES:", "EATMATCH GAMES:" };
@@ -438,6 +439,13 @@ static void draw_values(void)
         text(330, 120, st->net_bugs ? "YES" : "NO");
         snprintf(buf, sizeof buf, "%d mins", st->net_dm_minutes);
         text(330, 150, buf);
+        framebox_clear(&M.box, 280, 180, 530, 195);
+        if (st->net_password[0] || M.cursor.index == 4) { /* hidden, as asterisks */
+            size_t n = strlen(st->net_password);
+            memset(buf, '*', n);
+            buf[n] = 0;
+            text(280, 180, buf);
+        } else text(280, 180, "NONE");
         break;
     }
     case PAGE_GAMES: {
@@ -507,6 +515,7 @@ static bool edited_field(Field *f)
     else if (M.page == PAGE_MULTI && (i == 5 || i == 6)) f->text = st->names[i - 5];
     else if (M.page == PAGE_NET_SETTINGS && i == 0) *f = (Field){ st->net_address, 25, 280, false };
     else if (M.page == PAGE_NET_SETTINGS && i == 1) *f = (Field){ M.port_text, 5, 280, true };
+    else if (M.page == PAGE_NET_SETTINGS && i == 4) *f = (Field){ st->net_password, 24, 280, false };
     return f->text != NULL;
 }
 

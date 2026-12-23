@@ -88,7 +88,7 @@ MULTIPLAYER GAME menu:
   set in NETWORK SETTINGS (default UDP 26500).
 - **Join:** set IP ADDRESS / DOMAIN in NETWORK SETTINGS to `host` or `host:port`, then choose JOIN
   EXISTING GAME. With the address empty, the game searches your local network instead and lists the
-  games it finds.
+  games it finds. If the server has a password, enter it as JOIN PASSWORD in NETWORK SETTINGS first.
 
 The first player to join is the game host. Only the host can start the game and continue after a level
 (and, in coop, close GET READY). If the host leaves, the player who has been there longest takes over.
@@ -117,6 +117,7 @@ build/capman-server --mode deathmatch --name "My server"
 | `--auto-continue N` | after N seconds (1–3600) of waiting for the host's Enter, go on without it | wait, as the original |
 | `--kick-idle N` | remove a player whose keys have not changed for N seconds of play (10–86400) | never |
 | `--ban FILE` | refuse the addresses listed in FILE (see below) | no list |
+| `--password TEXT` | players must give this password to join (see below) | anyone may join |
 
 `capman-server --help` prints the options. The server logs joins, leaves and level changes to standard
 output, and stops cleanly on Ctrl+C (SIGINT) or SIGTERM. LAN search uses UDP port 26501. Players on
@@ -170,10 +171,24 @@ server". The log shows each player's address when they join, and each address re
 not an address or range are reported and skipped. A ban file that cannot be read stops the server from
 starting.
 
+`--password TEXT` makes players enter the password as JOIN PASSWORD in the game's NETWORK SETTINGS
+before joining. Without it they see "This game needs a password", and with a wrong one, "Wrong password".
+The log names each address refused. Passwords are case-sensitive, up to 31 characters (the game's menu
+takes 24). To keep the password out of the process list, where other users of the machine could read
+it, set it in the `CAPMAN_SERVER_PASSWORD` environment variable instead:
+
+```bash
+CAPMAN_SERVER_PASSWORD='friends only' build/capman-server --mode coop
+```
+
+The password travels unencrypted, like the rest of the game's traffic, and the game saves it as plain text
+in `settings.cfg`. It keeps strangers out of a game; it is no place for a password you use anywhere else.
+A game hosted from the game's own menu has no password.
+
 Other things it lacks:
 
 - One match per server, of at most 4 players. Run more servers on other ports for more.
-- No passwords, admin commands or player limit below 4. Bans are by address only: players behind one
+- No admin commands or player limit below 4. Bans are by address only: players behind one
   shared address (a household, some mobile networks) are banned together, and a player with a new
   address gets in again.
 - No restart if the process dies. Run it under a supervisor (systemd, Docker, a script) if it should

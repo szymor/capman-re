@@ -15,6 +15,7 @@ enum { ACT_UP, ACT_DOWN, ACT_LEFT, ACT_RIGHT, ACT_FIRE, ACT_SPECIAL, ACT_COUNT }
 #define BEST_SCORES  10
 #define VOLUME_STEP  4
 #define ADDRESS_MAX  64
+#define PASSWORD_MAX 25 /* 24 characters, within NET_PASSWORD_MAX */
 
 typedef struct BestScore {
     char name[NAME_MAX_LEN + 1];
@@ -41,6 +42,7 @@ typedef struct Settings {
     char net_game_name[NAME_MAX_LEN + 1];
     char net_address[ADDRESS_MAX]; /* host[:port] to join; empty: search the LAN */
     int net_port;                  /* port of a game we create */
+    char net_password[PASSWORD_MAX]; /* sent when joining (capman-server --password) */
     bool net_bugs;                 /* BUGS IN MULTIPLAYER GAME, default no */
     int net_dm_minutes;            /* DEATHMATCH NEW LEVEL IN, 2..30, default 4 */
 } Settings;

@@ -93,13 +93,14 @@ bool event_is_level_event(const GameEvent *e)
 
 static size_t done(const Writer *w) { return w->overflow ? 0 : w->len; }
 
-size_t msg_hello(uint8_t *buf, size_t cap, int n, const char *const names[])
+size_t msg_hello(uint8_t *buf, size_t cap, int n, const char *const names[], const char *password)
 {
     Writer w = writer(buf, cap);
     w_u8(&w, C_HELLO);
     w_u16(&w, PROTOCOL_VERSION);
     w_u8(&w, (uint8_t)n);
     for (int i = 0; i < n; i++) w_str(&w, names[i], NET_NAME_MAX);
+    w_str(&w, password ? password : "", NET_PASSWORD_MAX);
     return done(&w);
 }
 
@@ -416,12 +417,13 @@ bool snapshot_peek(const uint8_t *data, size_t len, uint16_t *level_id, uint32_t
 
 static bool ok(const Reader *r) { return !r->error && r->pos == r->len; }
 
-bool read_hello(Reader *r, int *version, int *n, char names[][NET_NAME_MAX])
+bool read_hello(Reader *r, int *version, int *n, char names[][NET_NAME_MAX], char password[NET_PASSWORD_MAX])
 {
     *version = r_u16(r);
     *n = r_u8(r);
     if (*n < 1 || *n > NET_MAX_LOCAL) return false;
     for (int i = 0; i < *n; i++) r_str(r, names[i], NET_NAME_MAX);
+    r_str(r, password, NET_PASSWORD_MAX);
     return ok(r);
 }
 
