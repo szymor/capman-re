@@ -220,7 +220,8 @@ void credits_frame(float dt)
     C.t += dt;
     framebox_begin(&C.box);
     /* Credits_Frame: DD_FillRect black, and the surface is blitted without a colour key (BltFast
-     * flags 0x10, DDBLTFAST_WAIT), so the inside is opaque black, unlike the menu boxes. */
+     * flags 0x10, DDBLTFAST_WAIT), so the inside is opaque black, unlike the menu boxes. See
+     * the end of the function for the pixels this fill leaves. */
     video_fill_rect_raw(25, 25, 650, 250, (Color){ 0, 0, 0, 255 });
     video_set_clip(25, 25, 650, 250);
     switch (C.stage) {
@@ -276,5 +277,8 @@ void credits_frame(float dt)
     }
     video_set_clip(0, 0, 0, 0);
     framebox_end();
+    /* the whole surface goes down opaque: its transparent pixels, such as the line between the
+     * fill and the frame, are black in the original */
+    video_fill_rect_raw(UI_X0 + 50, 150, C.box.w, C.box.h, (Color){ 0, 0, 0, 255 });
     framebox_draw(&C.box, UI_X0 + 50, 150, 255);
 }
