@@ -32,6 +32,7 @@ typedef struct NetHostOps {
 
 struct NetHost {
     const NetHostOps *ops;
+    bool local; /* in the same process (loopback): no bandwidth to save */
 };
 
 static inline bool net_poll(NetHost *h, NetEvent *ev) { return h->ops->poll(h, ev); }

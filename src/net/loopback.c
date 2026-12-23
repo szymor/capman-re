@@ -138,8 +138,8 @@ bool loopback_create(NetHost **server_end, NetHost **client_end)
         return false;
     }
     p->refs = 2;
-    *s = (End){ { &LOOPBACK_OPS }, p, 0, false, false, NULL };
-    *c = (End){ { &LOOPBACK_OPS }, p, 1, false, false, NULL };
+    *s = (End){ { &LOOPBACK_OPS, true }, p, 0, false, false, NULL };
+    *c = (End){ { &LOOPBACK_OPS, true }, p, 1, false, false, NULL };
     *server_end = &s->base;
     *client_end = &c->base;
     return true;

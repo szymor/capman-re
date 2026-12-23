@@ -7,7 +7,7 @@
  * Reliable, ordered messages: everything except C_INPUT and S_SNAPSHOT, which are sent
  * unreliably (a lost one is replaced by the next).
  *
- * The server sends, per simulation step, a snapshot (S_SNAPSHOT): a View, the list of sprites
+ * The server sends, every NET_SNAPSHOT_EVERY steps, a snapshot (S_SNAPSHOT): a View, the list of sprites
  * to draw plus the HUD values, and the game events (sounds, capsules eaten, mines, blood) the
  * client has not confirmed yet. Every event has a sequence number; the client applies those
  * after the last one it applied and confirms that one in C_INPUT, so a lost snapshot's events
@@ -28,6 +28,8 @@
 #define NET_MAX_LOCAL    2  /* players per client (hotseat) */
 #define NET_PACKET_MAX   (64 * 1024)
 #define NET_INPUT_MAX    8  /* inputs per C_INPUT: the newest and the ones before it */
+#define NET_SNAPSHOT_EVERY 2 /* steps between snapshots over a network (30 a second); a local
+                                 client (NetHost.local) gets one every step */
 #define NET_SNAPSHOT_EVENTS 512 /* events per snapshot at most; the rest follow in the next */
 
 typedef enum MsgId {

@@ -1,5 +1,5 @@
 /* The game server: owns the simulation, steps it at SIM_HZ, takes players' input and sends
- * every client the events and a snapshot of each step. Pure C11 (threads.h), no SDL, so the
+ * every client snapshots with the events (every other step over a network, NET_SNAPSHOT_EVERY). Pure C11 (threads.h), no SDL, so the
  * same code runs headless (capman-server, phase 6) and embedded in the client on a thread.
  *
  * Game flow, as in the original (Game_Frame, Level_Complete, StartGameObjects):

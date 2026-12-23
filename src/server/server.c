@@ -78,6 +78,7 @@ struct Server {
     GameEvent events[EVENT_KEEP];   /* by sequence number % EVENT_KEEP */
     uint32_t event_seq;             /* the last event's number */
     uint16_t level_id;              /* LevelSync.level_id of the current level */
+    uint32_t remote_period;         /* frame / NET_SNAPSHOT_EVERY of the last snapshots to remote clients */
 
     View view;
     uint8_t buf[NET_PACKET_MAX];
@@ -244,9 +245,14 @@ static void send_snapshots(Server *s)
     v->level_id = s->level_id;
     v->flags = (uint8_t)((s->paused ? VIEW_PAUSED : 0) | (s->won ? VIEW_WON : 0));
     static GameEvent ev[NET_SNAPSHOT_EVENTS];
+    /* remote clients all get one when a new period of NET_SNAPSHOT_EVERY steps has begun (the
+     * same frames for all, even when an update takes several steps) */
+    bool remote = s->frame / NET_SNAPSHOT_EVERY != s->remote_period;
+    s->remote_period = s->frame / NET_SNAPSHOT_EVERY;
     for (int i = 0; i < SERVER_MAX_CLIENTS; i++) {
         Client *c = &s->clients[i];
         if (!c->used || !c->welcomed) continue;
+        if (!remote && !s->hosts[c->host]->local) continue;
         /* the client's own snapshot: its input acknowledged, and the motion of its own players
          * only (for its prediction; the others are drawn from the sprites) */
         View *cv = &c->sent[s->frame % SENT_KEEP];

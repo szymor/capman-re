@@ -342,7 +342,8 @@ static void run(const char *levels, const Scenario *sc, double seconds)
             CHECK(st[i].skipped_changes <= 5 && st[i].starved * 20 < st[i].used + st[i].starved);
             CHECK(holds < 0.12); /* others drawn smoothly nearly always */
         }
-        if (i > 0 && (sc->clean || (sc->fair && i > 1))) CHECK(holds < 0.01 && delay < 30);
+        /* a snapshot every 33 ms (NET_SNAPSHOT_EVERY): others drawn about one interval behind */
+        if (i > 0 && (sc->clean || (sc->fair && i > 1))) CHECK(holds < 0.01 && delay < 50);
         if (i > 0 && sc->clean) CHECK(st[i].skipped == 0 && st[i].starved * 100 < st[i].used);
         double alive = i == MAX_BOTS ? secs - 25 : secs;
         const LagStats *us = lagsim_stats(b->up), *ds = lagsim_stats(b->down);

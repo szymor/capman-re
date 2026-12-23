@@ -147,7 +147,7 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
   The price is input delay on jittery paths (about 90 ms more on mobile). Your own player is predicted, so you do not feel it; the others see your moves that much later.
 - **View delay, fixed:** other objects are drawn as far behind the server as the newest snapshot lagged at the 98th percentile of the last 2 s (sampled as the most per 1/60 s, whatever the display rate), plus 3 ms, from one step up to 300 ms (`client.c`, `VIEW_DELAY_MAX`). Lost snapshots count as well as late ones. Changes are eased in by playing at 90–110% speed, so nothing jumps back.
   - Tuned on the scenarios: a 4 s window and fast growth kept 176 ms of delay all the time on the path with a 500 ms stall every 10 s, though a stall cannot be covered anyway.
-  - New checks: under 12% of frames held on the jittery paths, and under 1% held with under 30 ms of delay on good ones.
+  - New checks: under 12% of frames held on the jittery paths, and under 1% held with under 30 ms of delay on good ones (50 ms since snapshots go out 30 times a second).
 
   | path | frames held | others drawn behind by |
   |---|---|---|
@@ -174,7 +174,7 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
   | host with 256 kbit/s for 3: snapshots dropped, round trip | 46%, 347 ms | 0.2%, 56 ms |
 
   - Everything else in the scenarios is unchanged (the same games, inputs and predictions). `test_net` round-trips full and delta snapshots, refuses a wrong or missing base and every truncation; `test_lag` checks that no client ever gets a snapshot whose base it lacks. A real host and client over ENet play together (checked offscreen under ASan).
-  - Left: headers. A snapshot is now about 56 bytes, and the 40 bytes of UDP/IP and ENet headers on each of 60 packets a second are about 40% of the traffic. Events do not add packets (the server flushes once per update, so they already shared the snapshot's datagram); only fewer snapshots (30 a second) would cut them.
+  - Left: headers. A snapshot is now about 56 bytes, and the 40 bytes of UDP/IP and ENet headers on each of 60 packets a second are about 40% of the traffic. Events do not add packets (the server flushes once per update, so they already shared the snapshot's datagram); only fewer snapshots would cut them (done below).
 - **Events in the snapshots (protocol version 4):**
   - Game events (sounds, capsules eaten, mines, blood) were reliable messages on their own channel: one lost packet held back every later event until ENet resent it, and after an outage ENet's backoff kept them late for longer.
   - Now each event is numbered and every snapshot carries the ones the client has not confirmed (`C_INPUT` carries the last one it applied), oldest first, up to 512. A lost snapshot's events come in the next; the client skips any it has applied, so each is applied once. The server keeps the last 4096; a client further behind gets the level again, as on a join.
@@ -188,6 +188,17 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
 
   - The median is the same everywhere, and so is the drawing (frames held, delay). The cost is traffic: 2 kbit/s up for the acknowledgement, and 1–6 kbit/s down on long or lossy paths, where unconfirmed events are repeated for a round trip.
   - `test_lag` checks that every bot got each event exactly once per level and reports how late events arrive; a new scenario starts a level every 4 s on mobile (it fails if the old level's unconfirmed events are not sent before the new one). `test_net` round-trips the events in snapshots and the level's sync fields.
+- **30 snapshots a second over a network:** remote clients get a snapshot every other step (`NET_SNAPSHOT_EVERY`), all on the same frames; a local client (`NetHost.local`: the player of a game on this machine, hosted or not) still gets one every step, as there is no bandwidth to save. The simulation, inputs and prediction stay at 60 Hz.
+
+  | per remote client | 60 a second | 30 a second |
+  |---|---|---|
+  | down, broadband / mobile | 54 / 67 kbit/s | 29 / 34 kbit/s |
+  | others drawn behind, broadband / mobile | 20 / 108 ms | 36 / 119 ms |
+  | frames held, Wi-Fi/DSL / mobile | 2.1% / 3.2% | 2.3% / 3.7% |
+  | frames held, host upload 256 kbit/s for 3 | 4.5% | 1.0% |
+
+  - Input round trip, prediction and how late events arrive are unchanged. The cost is the drawing: others are shown 11–16 ms further behind. The good-path check in `test_lag` allows 50 ms of view delay instead of 30.
+  - A host now needs about 90 kbit/s of upload for three remote players (450 at the start of this phase). Up is now the larger direction: 30 kbit/s, an input packet every step carrying the last 8 inputs.
 
 ## Layout
 ```
