@@ -12,7 +12,8 @@
  * - prediction: inputs where the predicted position matched the server's, and the mean miss;
  * - view holds: rendered frames that ran past the newest snapshot (a visible stall), and the
  *   view delay: how far behind the server the others are drawn (what avoiding holds costs);
- * - traffic up and down in kbit/s, with headers.
+ * - traffic up and down in kbit/s, with headers (snapshots are encoded against one the client
+ *   acknowledged, so their size depends on what changed).
  *
  * Usage: test_lag <levels dir> [scenario name]   (prints a table; fails on desync) */
 #define _POSIX_C_SOURCE 200809L
@@ -267,6 +268,7 @@ static void run(const char *levels, const Scenario *sc, double seconds)
         Bot *b = &bots[i];
         if (!b->used || !b->active) continue;
         CHECK(b->nc.state == NC_JOINED);
+        CHECK(b->nc.snapshots_undecodable == 0); /* the server's base is always one the client still has */
         const View *v = netclient_latest(&b->nc);
         CHECK(v && rv && v->frame == rv->frame);
         CHECK(b->m.have && memcmp(&b->m.level, &ref->m.level, sizeof b->m.level) == 0);

@@ -66,10 +66,12 @@ static void test_round_trips(void)
     for (int i = 0; i < v1.sprite_count; i++)
         v1.sprites[i] = (ViewSprite){ (uint16_t)i, (uint8_t)rnd(SHEET_COUNT), (uint8_t)rnd(2), (uint16_t)rnd(800),
                                       (uint16_t)rnd(800), 24, 24, (int16_t)(rnd(2000) - 1000), (int16_t)rnd(700) };
-    size_t len = msg_snapshot(buf, sizeof buf, &v1);
+    size_t len = msg_snapshot(buf, sizeof buf, &v1, NULL);
     CHECK(len > 0 && buf[0] == S_SNAPSHOT);
+    uint32_t base_frame = 1;
+    CHECK(snapshot_base_frame(buf, len, &base_frame) && base_frame == 0);
     Reader r = reader(buf + 1, len - 1);
-    CHECK(read_snapshot(&r, &v2));
+    CHECK(read_snapshot(&r, &v2, NULL));
     CHECK(v2.frame == v1.frame && v2.ack_seq == v1.ack_seq && v2.phase == v1.phase && v2.flags == v1.flags);
     CHECK(v2.shake_x == -5 && v2.shake_y == 4 && v2.bonus[1] == BONUS_SPEED);
     CHECK(memcmp(v1.players, v2.players, sizeof v1.players) == 0);
@@ -77,13 +79,64 @@ static void test_round_trips(void)
     /* every truncation is rejected */
     for (size_t cut = 1; cut < len; cut += 97) {
         r = reader(buf + 1, cut - 1);
-        CHECK(!read_snapshot(&r, &v2));
+        CHECK(!read_snapshot(&r, &v2, NULL));
     }
+
+    /* encoded against a base: only the changes, and decoded back exactly */
+    static View v3, v4;
+    v3 = v1;
+    v3.frame = v1.frame + 5;
+    v3.ack_seq = 104;
+    v3.players[0].health = 140;                 /* stats */
+    v3.players[2].motion.spr.x += 1.5f;         /* motion: one group */
+    v3.players[2].motion.spr.anim_time = 4.0f;
+    v3.players[1] = v1.players[0];              /* a player who joined */
+    v3.bonus[2] = BONUS_NUKE;
+    v3.sprite_count = VIEW_MAX_SPRITES - 40;    /* 40 gone from the end */
+    for (int i = 0; i < v3.sprite_count; i++) {
+        ViewSprite *sp = &v3.sprites[i];
+        switch (i % 5) {
+        case 0: sp->x = (int16_t)(sp->x + 2); break;          /* a small move */
+        case 1: sp->y = (int16_t)(sp->y - 300); break;        /* a jump */
+        case 2: sp->sx = (uint16_t)(sp->sx + 24); break;      /* the next animation frame */
+        case 3: break;                                        /* unchanged */
+        case 4: sp->flags ^= VS_HALF; sp->x = (int16_t)(sp->x - 1); break;
+        }
+    }
+    v3.sprites[7].id = (uint16_t)(VIEW_MAX_SPRITES - 1); /* an id the base does not have */
+    v3.sprites[7].x = 1234;
+    size_t full = msg_snapshot(buf, sizeof buf, &v3, NULL);
+    len = msg_snapshot(buf, sizeof buf, &v3, &v1);
+    CHECK(len > 0 && len * 3 < full);
+    printf("snapshot of %d sprites: %zu bytes full, %zu against a base\n", v3.sprite_count, full, len);
+    CHECK(snapshot_base_frame(buf, len, &base_frame) && base_frame == v1.frame);
+    r = reader(buf + 1, len - 1);
+    CHECK(read_snapshot(&r, &v4, &v1));
+    CHECK(v4.frame == v3.frame && v4.ack_seq == v3.ack_seq && memcmp(v4.bonus, v3.bonus, sizeof v3.bonus) == 0);
+    CHECK(memcmp(v3.players, v4.players, sizeof v3.players) == 0);
+    CHECK(v4.sprite_count == v3.sprite_count &&
+          memcmp(v3.sprites, v4.sprites, (size_t)v3.sprite_count * sizeof v3.sprites[0]) == 0);
+    /* it needs exactly its base */
+    r = reader(buf + 1, len - 1);
+    CHECK(!read_snapshot(&r, &v4, NULL));
+    v2.frame = v1.frame + 1;
+    r = reader(buf + 1, len - 1);
+    CHECK(!read_snapshot(&r, &v4, &v2));
+    for (size_t cut = 1; cut < len; cut += 13) {
+        r = reader(buf + 1, cut - 1);
+        CHECK(!read_snapshot(&r, &v4, &v1));
+    }
+    /* nothing changed: a few bytes per sprite at most */
+    v4 = v1;
+    v4.frame = v1.frame + 1;
+    len = msg_snapshot(buf, sizeof buf, &v4, &v1);
+    CHECK(len < 40 + (size_t)v4.sprite_count);
+
     /* a non-finite position is rejected */
     v1.players[0].motion.spr.x = 1.0f / 0.0f;
-    len = msg_snapshot(buf, sizeof buf, &v1);
+    len = msg_snapshot(buf, sizeof buf, &v1, NULL);
     r = reader(buf + 1, len - 1);
-    CHECK(!read_snapshot(&r, &v2));
+    CHECK(!read_snapshot(&r, &v2, NULL));
 
     /* level */
     ViewLevel a = { 0 }, b;
@@ -125,14 +178,15 @@ static void test_round_trips(void)
     CHECK(strcmp(got[0], "ALICE") == 0 && strlen(got[1]) == NET_NAME_MAX - 1);
     uint8_t in[3][NET_MAX_LOCAL] = { { IN_UP | IN_FIRE, IN_DROP }, { 0, IN_LEFT }, { IN_RIGHT, 0 } };
     uint8_t in2[NET_INPUT_MAX][NET_MAX_LOCAL];
-    uint32_t seq;
+    uint32_t seq, snap;
     int count;
-    len = msg_input(buf, sizeof buf, 77, 2, 3, in);
+    len = msg_input(buf, sizeof buf, 77, 4321, 2, 3, in);
     r = reader(buf + 1, len - 1);
-    CHECK(read_input(&r, &seq, &n, &count, in2) && seq == 77 && n == 2 && count == 3 && memcmp(in, in2, sizeof in) == 0);
-    buf[6] = NET_INPUT_MAX + 1; /* count out of range */
+    CHECK(read_input(&r, &seq, &snap, &n, &count, in2) && seq == 77 && snap == 4321 && n == 2 && count == 3 &&
+          memcmp(in, in2, sizeof in) == 0);
+    buf[10] = NET_INPUT_MAX + 1; /* count out of range */
     r = reader(buf + 1, len - 1);
-    CHECK(!read_input(&r, &seq, &n, &count, in2));
+    CHECK(!read_input(&r, &seq, &snap, &n, &count, in2));
     uint8_t slots[2] = { 1, 3 }, slots2[2];
     len = msg_welcome(buf, sizeof buf, 2, slots);
     r = reader(buf + 1, len - 1);
@@ -145,7 +199,7 @@ static void test_round_trips(void)
         CHECK(ro2.present[i] == ro.present[i] && strcmp(ro2.names[i], ro.names[i]) == 0);
 
     /* an encoder that runs out of room says so */
-    CHECK(msg_snapshot(buf, 100, &v1) == 0);
+    CHECK(msg_snapshot(buf, 100, &v1, NULL) == 0);
 }
 
 /* ---- games over loopback ------------------------------------------------------------- */

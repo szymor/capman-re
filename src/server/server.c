@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stddef.h>
 #include <time.h>
 
 #define STEP_NS     (1000000000ull / SIM_HZ)
@@ -29,6 +30,7 @@
 #define INPUT_SHORT      2  /* times run out in a window that raise the target */
 #define INPUT_CALM       5  /* windows without running out before the target comes down */
 #define INPUT_STALE      8  /* inputs beyond the target that are cut at once */
+#define SENT_KEEP        32 /* snapshots kept per client as bases for the next ones (~0.5 s) */
 
 typedef struct Client {
     bool used;
@@ -47,6 +49,8 @@ typedef struct Client {
     bool short_now;                 /* the last step found no input */
     bool is_host;                   /* the game host (see Roster) */
     ServerClientStats stats;
+    uint32_t snapshot_ack;          /* the newest snapshot the client has received */
+    View sent[SENT_KEEP];           /* the snapshots sent to it, by frame % SENT_KEEP */
 } Client;
 
 struct Server {
@@ -212,8 +216,22 @@ static void send_snapshots(Server *s)
     for (int i = 0; i < SERVER_MAX_CLIENTS; i++) {
         Client *c = &s->clients[i];
         if (!c->used || !c->welcomed) continue;
-        v->ack_seq = c->seq;
-        send_to(s, c, false, msg_snapshot(s->buf, sizeof s->buf, v));
+        /* the client's own snapshot: its input acknowledged, and the motion of its own players
+         * only (for its prediction; the others are drawn from the sprites) */
+        View *cv = &c->sent[s->frame % SENT_KEEP];
+        memcpy(cv, v, offsetof(View, sprites) + (size_t)v->sprite_count * sizeof v->sprites[0]);
+        cv->ack_seq = c->seq;
+        for (int p = 0; p < SIM_MAX_PLAYERS; p++) {
+            bool own = false;
+            for (int k = 0; k < c->n; k++) own |= c->slots[k] == p;
+            if (!own) memset(&cv->players[p].motion, 0, sizeof cv->players[p].motion);
+        }
+        /* encoded against the newest snapshot it has, if still kept */
+        const View *base = NULL;
+        if (c->snapshot_ack && s->frame - c->snapshot_ack < SENT_KEEP &&
+            c->sent[c->snapshot_ack % SENT_KEEP].frame == c->snapshot_ack)
+            base = &c->sent[c->snapshot_ack % SENT_KEEP];
+        send_to(s, c, false, msg_snapshot(s->buf, sizeof s->buf, cv, base));
     }
 }
 
@@ -391,10 +409,12 @@ static void handle_packet(Server *s, Client *c, const uint8_t *data, size_t len)
     if (!c->welcomed) return;
     switch (data[0]) {
     case C_INPUT: {
-        uint32_t seq;
+        uint32_t seq, snapshot;
         int n, count;
         uint8_t in[NET_INPUT_MAX][NET_MAX_LOCAL];
-        if (!read_input(&r, &seq, &n, &count, in)) break;
+        if (!read_input(&r, &seq, &snapshot, &n, &count, in)) break;
+        if (snapshot && (int32_t)(snapshot - c->snapshot_ack) > 0 && (int32_t)(s->frame - snapshot) >= 0)
+            c->snapshot_ack = snapshot;
         for (int i = 0; i < count; i++) {
             uint32_t sq = seq - (uint32_t)(count - 1 - i);
             if ((int32_t)(sq - c->last_queued) <= 0) continue; /* had it already */

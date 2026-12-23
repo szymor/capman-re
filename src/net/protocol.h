@@ -18,7 +18,7 @@
 #include "net/wire.h"
 #include "sim/game.h"
 
-#define PROTOCOL_VERSION 2
+#define PROTOCOL_VERSION 3
 #define NET_NAME_MAX     16 /* including the terminator */
 #define NET_MAX_LOCAL    2  /* players per client (hotseat) */
 #define NET_PACKET_MAX   (64 * 1024)
@@ -27,9 +27,10 @@
 typedef enum MsgId {
     /* client -> server */
     C_HELLO = 1,   /* u16 version, u8 n, n x str name */
-    C_INPUT,       /* u32 seq of the newest, u8 n, u8 count, count x n x u8 input (IN_* bits),
-                      oldest first: one input per simulation step, repeated in later packets so
-                      that a lost packet costs nothing */
+    C_INPUT,       /* u32 seq of the newest, u32 frame of the newest snapshot received (0 = none),
+                      u8 n, u8 count, count x n x u8 input (IN_* bits), oldest first: one input
+                      per simulation step, repeated in later packets so that a lost packet costs
+                      nothing */
     C_CONFIRM,     /* continue: leave "get ready", next level, new game */
     C_PAUSE,       /* u8 on; honoured only when the server has a single client */
     C_START,       /* the host starts the game from the lobby */
@@ -40,7 +41,7 @@ typedef enum MsgId {
     S_ROSTER,       /* 4 x (u8 present, str name), u8 host slot, u8 started, u8 mode */
     S_LEVEL,        /* ViewLevel */
     S_EVENTS,       /* u8 replay, u16 n, n x (u8 type, u8 a, i16 x, i16 y) */
-    S_SNAPSHOT,     /* View */
+    S_SNAPSHOT,     /* View, as changes from a snapshot the client has (see msg_snapshot) */
 } MsgId;
 
 /* The level as the client needs it: tiles at the level start, before any events. */
@@ -132,7 +133,8 @@ bool event_is_level_event(const GameEvent *e);
 
 /* Encoders: return the packet length, or 0 if it does not fit in cap. */
 size_t msg_hello(uint8_t *buf, size_t cap, int n, const char *const names[]);
-size_t msg_input(uint8_t *buf, size_t cap, uint32_t seq, int n, int count, const uint8_t input[][NET_MAX_LOCAL]);
+size_t msg_input(uint8_t *buf, size_t cap, uint32_t seq, uint32_t snapshot, int n, int count,
+                 const uint8_t input[][NET_MAX_LOCAL]);
 size_t msg_simple(uint8_t *buf, size_t cap, MsgId id); /* C_CONFIRM, C_START */
 size_t msg_pause(uint8_t *buf, size_t cap, bool on);
 size_t msg_welcome(uint8_t *buf, size_t cap, int n, const uint8_t slots[]);
@@ -140,11 +142,15 @@ size_t msg_reject(uint8_t *buf, size_t cap, const char *reason);
 size_t msg_roster(uint8_t *buf, size_t cap, const Roster *r);
 size_t msg_level(uint8_t *buf, size_t cap, const ViewLevel *vl);
 size_t msg_events(uint8_t *buf, size_t cap, bool replay, int n, const GameEvent ev[]);
-size_t msg_snapshot(uint8_t *buf, size_t cap, const View *v);
+/* base: a snapshot the client has (fewer than 256 frames older), or NULL for a full one. */
+size_t msg_snapshot(uint8_t *buf, size_t cap, const View *v, const View *base);
+/* The frame of the snapshot an S_SNAPSHOT packet is encoded against, 0 for none. */
+bool snapshot_base_frame(const uint8_t *data, size_t len, uint32_t *frame);
 
 /* Decoders: read the body after the id byte; return false on malformed input. */
 bool read_hello(Reader *r, int *version, int *n, char names[][NET_NAME_MAX]);
-bool read_input(Reader *r, uint32_t *seq, int *n, int *count, uint8_t input[NET_INPUT_MAX][NET_MAX_LOCAL]);
+bool read_input(Reader *r, uint32_t *seq, uint32_t *snapshot, int *n, int *count,
+                uint8_t input[NET_INPUT_MAX][NET_MAX_LOCAL]);
 bool read_pause(Reader *r, bool *on);
 bool read_welcome(Reader *r, int *version, int *n, uint8_t slots[NET_MAX_LOCAL]);
 bool read_reject(Reader *r, char *reason, size_t max);
@@ -152,6 +158,7 @@ bool read_roster(Reader *r, Roster *out);
 bool read_level(Reader *r, ViewLevel *vl);
 /* Events go to out (up to max); *n is the count. */
 bool read_events(Reader *r, bool *replay, int *n, GameEvent out[], int max);
-bool read_snapshot(Reader *r, View *v);
+/* base: the snapshot snapshot_base_frame names (NULL when it names none); fails without it. */
+bool read_snapshot(Reader *r, View *v, const View *base);
 
 #endif

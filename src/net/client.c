@@ -1,6 +1,7 @@
 #include "net/client.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,12 +51,32 @@ static void send_msg(NetClient *c, bool reliable, size_t len)
     }
 }
 
-static void got_snapshot(NetClient *c, Reader *r, uint64_t now_ns)
+/* The snapshot this one is encoded against, if we still have it. */
+static const View *find_base(const NetClient *c, uint32_t frame)
 {
+    for (int k = 0; k < c->count; k++) {
+        const View *v = &c->history[(c->latest - k + NC_HISTORY) % NC_HISTORY];
+        if (v->frame == frame) return v;
+    }
+    return NULL;
+}
+
+static void got_snapshot(NetClient *c, const uint8_t *data, size_t len, uint64_t now_ns)
+{
+    uint32_t base_frame;
+    if (!snapshot_base_frame(data, len, &base_frame)) return;
+    const View *base = base_frame ? find_base(c, base_frame) : NULL;
+    if (base_frame && !base) { /* we no longer have its base (or never had: it was refused) */
+        c->snapshots_undecodable++;
+        return;
+    }
+    Reader r = reader(data + 1, len - 1);
+    View *in = &c->incoming;
+    if (!read_snapshot(&r, in, base)) return;
+    if (c->latest >= 0 && (int32_t)(in->frame - c->history[c->latest].frame) <= 0) return; /* late */
     int slot = (c->latest + 1) % NC_HISTORY;
     View *v = &c->history[slot];
-    if (!read_snapshot(r, v)) return;
-    if (c->latest >= 0 && (int32_t)(v->frame - c->history[c->latest].frame) <= 0) return; /* late */
+    memcpy(v, in, offsetof(View, sprites) + (size_t)in->sprite_count * sizeof in->sprites[0]);
     double sample = v->frame * STEP_NS - (double)now_ns;
     if (c->count == 0 || sample > c->offset_ns) c->offset_ns = sample;
     else c->offset_ns += (sample - c->offset_ns) * 0.02;
@@ -102,7 +123,7 @@ static void handle(NetClient *c, const NetClientHandlers *h, void *ud, const uin
         break;
     }
     case S_SNAPSHOT:
-        if (c->state == NC_JOINED) got_snapshot(c, &r, now_ns);
+        if (c->state == NC_JOINED) got_snapshot(c, data, len, now_ns);
         break;
     default: break;
     }
@@ -156,7 +177,8 @@ void netclient_input(NetClient *c, const uint8_t input[], uint64_t now_ns)
     uint8_t in[NET_INPUT_MAX][NET_MAX_LOCAL];
     for (int i = 0; i < count; i++)
         memcpy(in[i], c->inputs[(c->seq - (uint32_t)(count - 1 - i)) % NC_INPUTS], NET_MAX_LOCAL);
-    send_msg(c, false, msg_input(g_buf, sizeof g_buf, c->seq, c->n, count, in));
+    uint32_t snapshot = c->latest >= 0 ? c->history[c->latest].frame : 0;
+    send_msg(c, false, msg_input(g_buf, sizeof g_buf, c->seq, snapshot, c->n, count, in));
 }
 
 void netclient_confirm(NetClient *c) { send_msg(c, true, msg_simple(g_buf, sizeof g_buf, C_CONFIRM)); }

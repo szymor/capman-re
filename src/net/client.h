@@ -9,7 +9,7 @@
 #include "net/protocol.h"
 #include "net/transport.h"
 
-#define NC_HISTORY 8  /* snapshots kept for interpolation */
+#define NC_HISTORY 32 /* snapshots kept for interpolation, and as bases for the next ones */
 #define NC_INPUTS  64 /* inputs kept for prediction (about 1 s) */
 #define NC_LATE    128 /* lateness samples for the view delay: about 2 s, one per 1/60 s */
 
@@ -52,6 +52,8 @@ typedef struct NetClient {
     double delay_target, delay_ns;      /* how far behind the server the view is (to be) drawn */
     uint64_t last_view_ns;
     View out;                           /* the interpolated view */
+    View incoming;                      /* a snapshot being decoded */
+    uint32_t snapshots_undecodable;     /* snapshots whose base we no longer had */
     uint32_t view_frames, view_holds;   /* netclient_view calls; those past the newest snapshot */
     double view_delay_ms;               /* the sum of delay_ns over those calls, in ms */
 } NetClient;

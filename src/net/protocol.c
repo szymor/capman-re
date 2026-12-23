@@ -103,11 +103,13 @@ size_t msg_hello(uint8_t *buf, size_t cap, int n, const char *const names[])
     return done(&w);
 }
 
-size_t msg_input(uint8_t *buf, size_t cap, uint32_t seq, int n, int count, const uint8_t input[][NET_MAX_LOCAL])
+size_t msg_input(uint8_t *buf, size_t cap, uint32_t seq, uint32_t snapshot, int n, int count,
+                 const uint8_t input[][NET_MAX_LOCAL])
 {
     Writer w = writer(buf, cap);
     w_u8(&w, C_INPUT);
     w_u32(&w, seq);
+    w_u32(&w, snapshot);
     w_u8(&w, (uint8_t)n);
     w_u8(&w, (uint8_t)count);
     for (int i = 0; i < count; i++) w_bytes(&w, input[i], (size_t)n);
@@ -246,42 +248,138 @@ static bool read_motion(Reader *r, PlayerMotion *m)
     return s->dir < 32 && m->wish_dir < 32 && s->anim < SPRITE_ANIMS && s->kind < SK_COUNT && s->sheet < SHEET_COUNT;
 }
 
-size_t msg_snapshot(uint8_t *buf, size_t cap, const View *v)
+/* Snapshots are encoded against a base: a snapshot the client has (it acknowledges the newest
+ * it received in C_INPUT), or none, which is the same as an all-zero one. Only what changed
+ * from the base is written:
+ *   u32 frame, u8 base age (frame - base frame; 0 = no base), u32 ack_seq, u8 phase, u8 flags,
+ *   i8 shake x, i8 shake y;
+ *   per player, u8 P_* bits: P_STATS: u8 weapon, u8 special, i16 health, i16 lives, i32 score;
+ *   P_MOTION: u8 mask of the MOTION_GROUPS that changed, then those groups' bytes;
+ *   u8 bonus changed, and the bonus slots if so;
+ *   u16 sprite count, then per sprite (in drawing order) u8 S_* bits, u16 id unless S_NEXT_ID
+ *   (the previous sprite's id plus one), S_LOOK: u8 sheet, flags, w, h; S_SRC: u16 sx, sy;
+ *   S_DX or S_X: i8 dx or i16 x; S_DY or S_Y: i8 dy or i16 y. A sprite whose id the base does
+ *   not have is written against an all-zero sprite. */
+enum { P_PRESENT = 1, P_STATS = 2, P_MOTION = 4 };
+enum { S_LOOK = 1, S_SRC = 2, S_DX = 4, S_X = 8, S_DY = 16, S_Y = 32, S_NEXT_ID = 64 };
+
+/* write_motion's bytes in groups that tend to change together: x, y, speed, anim_time,
+ * base_speed, the small fields, src_dy */
+#define MOTION_BYTES 31
+static const uint8_t MOTION_GROUPS[][2] = { { 0, 4 }, { 4, 4 }, { 8, 4 }, { 12, 4 }, { 16, 4 }, { 20, 9 }, { 29, 2 } };
+#define MOTION_GROUP_COUNT ((int)(sizeof MOTION_GROUPS / sizeof MOTION_GROUPS[0]))
+
+static void motion_bytes(const PlayerMotion *m, uint8_t out[MOTION_BYTES])
 {
+    static const PlayerMotion zero;
+    Writer w = writer(out, MOTION_BYTES);
+    write_motion(&w, m ? m : &zero);
+}
+
+static bool same_stats(const ViewPlayer *a, const ViewPlayer *b)
+{
+    return a->weapon == b->weapon && a->special == b->special && a->health == b->health && a->lives == b->lives &&
+           a->score == b->score;
+}
+
+static bool same_look(const ViewSprite *a, const ViewSprite *b)
+{
+    return a->sheet == b->sheet && a->flags == b->flags && a->w == b->w && a->h == b->h;
+}
+
+/* index of each sprite id in v, or -1 */
+static void index_sprites(const View *v, int16_t idx[VIEW_MAX_SPRITES])
+{
+    memset(idx, 0xff, VIEW_MAX_SPRITES * sizeof idx[0]);
+    if (v)
+        for (int i = 0; i < v->sprite_count; i++) idx[v->sprites[i].id] = (int16_t)i;
+}
+
+size_t msg_snapshot(uint8_t *buf, size_t cap, const View *v, const View *base)
+{
+    static int16_t idx[VIEW_MAX_SPRITES];
+    static const ViewSprite zero_sprite;
     Writer w = writer(buf, cap);
+    uint32_t age = base ? v->frame - base->frame : 0;
+    if (age == 0 || age > 255) base = NULL, age = 0;
     w_u8(&w, S_SNAPSHOT);
     w_u32(&w, v->frame);
+    w_u8(&w, (uint8_t)age);
     w_u32(&w, v->ack_seq);
     w_u8(&w, v->phase);
     w_u8(&w, v->flags);
     w_u8(&w, (uint8_t)v->shake_x);
     w_u8(&w, (uint8_t)v->shake_y);
     for (int i = 0; i < SIM_MAX_PLAYERS; i++) {
-        const ViewPlayer *p = &v->players[i];
-        w_u8(&w, p->present);
-        if (!p->present) continue;
-        w_u8(&w, p->weapon);
-        w_u8(&w, p->special);
-        w_i16(&w, p->health);
-        w_i16(&w, p->lives);
-        w_i32(&w, p->score);
-        write_motion(&w, &p->motion);
+        const ViewPlayer *p = &v->players[i], *bp = base && base->players[i].present ? &base->players[i] : NULL;
+        if (!p->present) {
+            w_u8(&w, 0);
+            continue;
+        }
+        uint8_t mb[MOTION_BYTES], bb[MOTION_BYTES], mask = 0;
+        motion_bytes(&p->motion, mb);
+        motion_bytes(bp ? &bp->motion : NULL, bb);
+        for (int g = 0; g < MOTION_GROUP_COUNT; g++)
+            if (memcmp(mb + MOTION_GROUPS[g][0], bb + MOTION_GROUPS[g][0], MOTION_GROUPS[g][1]) != 0) mask |= (uint8_t)(1 << g);
+        bool stats = !bp || !same_stats(p, bp);
+        w_u8(&w, (uint8_t)(P_PRESENT | (stats ? P_STATS : 0) | (mask ? P_MOTION : 0)));
+        if (stats) {
+            w_u8(&w, p->weapon);
+            w_u8(&w, p->special);
+            w_i16(&w, p->health);
+            w_i16(&w, p->lives);
+            w_i32(&w, p->score);
+        }
+        if (mask) {
+            w_u8(&w, mask);
+            for (int g = 0; g < MOTION_GROUP_COUNT; g++)
+                if (mask & (1 << g)) w_bytes(&w, mb + MOTION_GROUPS[g][0], MOTION_GROUPS[g][1]);
+        }
     }
-    w_bytes(&w, v->bonus, SIM_BONUS_SLOTS);
+    static const uint8_t no_bonus[SIM_BONUS_SLOTS];
+    bool bonus = memcmp(v->bonus, base ? base->bonus : no_bonus, SIM_BONUS_SLOTS) != 0;
+    w_u8(&w, bonus);
+    if (bonus) w_bytes(&w, v->bonus, SIM_BONUS_SLOTS);
+    index_sprites(base, idx);
     w_u16(&w, v->sprite_count);
+    int prev_id = -1;
     for (int i = 0; i < v->sprite_count; i++) {
         const ViewSprite *s = &v->sprites[i];
-        w_u16(&w, s->id);
-        w_u8(&w, s->sheet);
-        w_u8(&w, s->flags);
-        w_u16(&w, s->sx);
-        w_u16(&w, s->sy);
-        w_u8(&w, s->w);
-        w_u8(&w, s->h);
-        w_i16(&w, s->x);
-        w_i16(&w, s->y);
+        const ViewSprite *b = idx[s->id] >= 0 ? &base->sprites[idx[s->id]] : &zero_sprite;
+        int dx = s->x - b->x, dy = s->y - b->y;
+        uint8_t m = (uint8_t)((s->id == prev_id + 1 ? S_NEXT_ID : 0) | (same_look(s, b) ? 0 : S_LOOK) |
+                              (s->sx == b->sx && s->sy == b->sy ? 0 : S_SRC) |
+                              (dx == 0 ? 0 : dx >= -128 && dx <= 127 ? S_DX : S_X) |
+                              (dy == 0 ? 0 : dy >= -128 && dy <= 127 ? S_DY : S_Y));
+        w_u8(&w, m);
+        if (!(m & S_NEXT_ID)) w_u16(&w, s->id);
+        if (m & S_LOOK) {
+            w_u8(&w, s->sheet);
+            w_u8(&w, s->flags);
+            w_u8(&w, s->w);
+            w_u8(&w, s->h);
+        }
+        if (m & S_SRC) {
+            w_u16(&w, s->sx);
+            w_u16(&w, s->sy);
+        }
+        if (m & S_DX) w_u8(&w, (uint8_t)(int8_t)dx);
+        if (m & S_X) w_i16(&w, s->x);
+        if (m & S_DY) w_u8(&w, (uint8_t)(int8_t)dy);
+        if (m & S_Y) w_i16(&w, s->y);
+        prev_id = s->id;
     }
     return done(&w);
+}
+
+bool snapshot_base_frame(const uint8_t *data, size_t len, uint32_t *frame)
+{
+    if (len < 6 || data[0] != S_SNAPSHOT) return false;
+    Reader r = reader(data + 1, len - 1);
+    uint32_t f = r_u32(&r);
+    uint8_t age = r_u8(&r);
+    *frame = age ? f - age : 0;
+    return !r.error;
 }
 
 /* ---- decoders ----------------------------------------------------------------------- */
@@ -297,9 +395,11 @@ bool read_hello(Reader *r, int *version, int *n, char names[][NET_NAME_MAX])
     return ok(r);
 }
 
-bool read_input(Reader *r, uint32_t *seq, int *n, int *count, uint8_t input[NET_INPUT_MAX][NET_MAX_LOCAL])
+bool read_input(Reader *r, uint32_t *seq, uint32_t *snapshot, int *n, int *count,
+                uint8_t input[NET_INPUT_MAX][NET_MAX_LOCAL])
 {
     *seq = r_u32(r);
+    *snapshot = r_u32(r);
     *n = r_u8(r);
     *count = r_u8(r);
     if (*n < 1 || *n > NET_MAX_LOCAL || *count < 1 || *count > NET_INPUT_MAX) return false;
@@ -377,9 +477,14 @@ bool read_events(Reader *r, bool *replay, int *n, GameEvent out[], int max)
     return ok(r);
 }
 
-bool read_snapshot(Reader *r, View *v)
+bool read_snapshot(Reader *r, View *v, const View *base)
 {
+    static int16_t idx[VIEW_MAX_SPRITES];
+    static const ViewSprite zero_sprite;
     v->frame = r_u32(r);
+    uint8_t age = r_u8(r);
+    if (age && (!base || base->frame != v->frame - age)) return false; /* not the base it needs */
+    if (!age) base = NULL;
     v->ack_seq = r_u32(r);
     v->phase = r_u8(r);
     v->flags = r_u8(r);
@@ -388,34 +493,72 @@ bool read_snapshot(Reader *r, View *v)
     if (v->phase > PHASE_GAME_OVER) return false;
     for (int i = 0; i < SIM_MAX_PLAYERS; i++) {
         ViewPlayer *p = &v->players[i];
-        memset(p, 0, sizeof *p);
-        p->present = r_u8(r) != 0;
-        if (!p->present) continue;
-        p->weapon = r_u8(r);
-        p->special = r_u8(r);
-        p->health = r_i16(r);
-        p->lives = r_i16(r);
-        p->score = r_i32(r);
-        if (!read_motion(r, &p->motion)) return false;
+        const ViewPlayer *bp = base && base->players[i].present ? &base->players[i] : NULL;
+        uint8_t f = r_u8(r);
+        if (bp) *p = *bp;
+        else memset(p, 0, sizeof *p);
+        p->present = f & P_PRESENT;
+        if (!p->present) {
+            memset(p, 0, sizeof *p);
+            if (f) return false;
+            continue;
+        }
+        if (f & ~(P_PRESENT | P_STATS | P_MOTION)) return false;
+        if (!bp && !(f & P_STATS)) return false;
+        if (f & P_STATS) {
+            p->weapon = r_u8(r);
+            p->special = r_u8(r);
+            p->health = r_i16(r);
+            p->lives = r_i16(r);
+            p->score = r_i32(r);
+        }
+        uint8_t mb[MOTION_BYTES];
+        motion_bytes(bp ? &bp->motion : NULL, mb);
+        if (f & P_MOTION) {
+            uint8_t mask = r_u8(r);
+            if (mask == 0 || mask >= 1 << MOTION_GROUP_COUNT) return false;
+            for (int g = 0; g < MOTION_GROUP_COUNT; g++)
+                if (mask & (1 << g)) r_bytes(r, mb + MOTION_GROUPS[g][0], MOTION_GROUPS[g][1]);
+        }
+        Reader mr = reader(mb, MOTION_BYTES);
+        if (!read_motion(&mr, &p->motion) || mr.error) return false;
         if (p->weapon > WEAPON_CHAINGUN || p->special > BONUS_SPEED) return false;
     }
-    r_bytes(r, v->bonus, SIM_BONUS_SLOTS);
+    if (r_u8(r)) r_bytes(r, v->bonus, SIM_BONUS_SLOTS);
+    else if (base) memcpy(v->bonus, base->bonus, SIM_BONUS_SLOTS);
+    else memset(v->bonus, 0, SIM_BONUS_SLOTS);
     for (int i = 0; i < SIM_BONUS_SLOTS; i++)
         if (v->bonus[i] > BONUS_SPEED) return false;
+    index_sprites(base, idx);
     v->sprite_count = r_u16(r);
     if (v->sprite_count > VIEW_MAX_SPRITES) return false;
+    int prev_id = -1;
     for (int i = 0; i < v->sprite_count; i++) {
         ViewSprite *s = &v->sprites[i];
-        s->id = r_u16(r);
-        s->sheet = r_u8(r);
-        s->flags = r_u8(r);
-        s->sx = r_u16(r);
-        s->sy = r_u16(r);
-        s->w = r_u8(r);
-        s->h = r_u8(r);
-        s->x = r_i16(r);
-        s->y = r_i16(r);
-        if (s->sheet >= SHEET_COUNT || s->id >= VIEW_MAX_SPRITES) return false;
+        uint8_t m = r_u8(r);
+        if (m & 0x80) return false;
+        int id = m & S_NEXT_ID ? prev_id + 1 : r_u16(r);
+        if (id < 0 || id >= VIEW_MAX_SPRITES || r->error) return false;
+        *s = idx[id] >= 0 ? base->sprites[idx[id]] : zero_sprite;
+        s->id = (uint16_t)id;
+        if (m & S_LOOK) {
+            s->sheet = r_u8(r);
+            s->flags = r_u8(r);
+            s->w = r_u8(r);
+            s->h = r_u8(r);
+        }
+        if (m & S_SRC) {
+            s->sx = r_u16(r);
+            s->sy = r_u16(r);
+        }
+        if ((m & S_DX) && (m & S_X)) return false;
+        if ((m & S_DY) && (m & S_Y)) return false;
+        if (m & S_DX) s->x = (int16_t)(s->x + (int8_t)r_u8(r));
+        if (m & S_X) s->x = r_i16(r);
+        if (m & S_DY) s->y = (int16_t)(s->y + (int8_t)r_u8(r));
+        if (m & S_Y) s->y = r_i16(r);
+        if (s->sheet >= SHEET_COUNT) return false;
+        prev_id = id;
     }
     return ok(r);
 }

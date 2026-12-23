@@ -158,8 +158,21 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
   | host upload 256 kbit/s | 18% → 2.8% | 51 ms |
 
   At a 144 Hz display rate the results are about the same (slightly fewer frames held for a little more delay). Left on mobile: bursts of loss longer than what 300 ms covers, and the blackout's 2 s, which nothing can cover.
+- **Bandwidth, fixed (protocol version 3):**
+  - Snapshots are encoded against the newest one the client has acknowledged (`C_INPUT` now carries its frame). Only what changed is sent: player stats when changed, the motion in seven groups, the bonus slots when changed, and per sprite a byte of which parts changed, with one-byte moves and the id implied when it follows the previous one. An unchanged sprite costs one byte instead of 14.
+  - The server keeps the last 32 snapshots it sent each client and sends a full one when the acknowledged one is older; the client keeps 32 and decodes into a scratch view, so a snapshot it cannot decode leaves its history untouched.
+  - The motion state, which only serves a client's prediction of its own players, is now sent to that client only (the others are drawn from the sprites).
+
+  | per client | before | after |
+  |---|---|---|
+  | down, broadband | 148 kbit/s | 53 kbit/s |
+  | up | 26 kbit/s | 28 kbit/s (the acknowledgement) |
+  | host with 256 kbit/s for 3: snapshots dropped, round trip | 46%, 347 ms | 0.2%, 56 ms |
+
+  - Everything else in the scenarios is unchanged (the same games, inputs and predictions). `test_net` round-trips full and delta snapshots, refuses a wrong or missing base and every truncation; `test_lag` checks that no client ever gets a snapshot whose base it lacks. A real host and client over ENet play together (checked offscreen under ASan).
+  - Left: headers. A snapshot is now about 56 bytes, and the 40 bytes of UDP/IP and ENet headers on each of 60 packets a second are about 40% of the traffic. Fewer packets (events in the snapshot's packet, or 30 snapshots a second) would be the next step.
   - **Other players stuttered** when snapshots were late: the interpolation delay was one step plus twice the mean lateness, capped at 100 ms, which was too little for a jittery path (16–21% of frames held on mobile).
-  - **Bandwidth:** each client takes about 150 kbit/s down (a ~310-byte snapshot every step) and 26 kbit/s up. A home host with 3 remote players needs about 450 kbit/s of upload; at 256 kbit/s, 46% of the snapshots are dropped and the round trip rises to 350 ms.
+  - **Bandwidth was high:** each client took about 150 kbit/s down (a ~310-byte snapshot every step) and 26 kbit/s up. A home host with 3 remote players needed about 450 kbit/s of upload; at 256 kbit/s, 46% of the snapshots were dropped and the round trip rose to 350 ms.
 
 ## Layout
 ```
