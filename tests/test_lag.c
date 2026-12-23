@@ -10,7 +10,8 @@
  *   changes (a skipped input that differed from the next one: a lost turn or shot), missing (never
  *   received), steps starved (no input: the last one held), longest queue;
  * - prediction: inputs where the predicted position matched the server's, and the mean miss;
- * - view holds: rendered frames that ran past the newest snapshot (a visible stall);
+ * - view holds: rendered frames that ran past the newest snapshot (a visible stall), and the
+ *   view delay: how far behind the server the others are drawn (what avoiding holds costs);
  * - traffic up and down in kbit/s, with headers.
  *
  * Usage: test_lag <levels dir> [scenario name]   (prints a table; fails on desync) */
@@ -260,7 +261,7 @@ static void run(const char *levels, const Scenario *sc, double seconds)
     }
     const View *rv = netclient_latest(&ref->nc);
     printf("\n%s\n", sc->name);
-    printf("  bot   rtt p50/p95 ms   up/down kbit/s   skipped (changes)  missing  starved  maxq  predicted  miss px  holds\n");
+    printf("  bot   rtt p50/p95 ms   up/down kbit/s   skipped (changes)  missing  starved  maxq  predicted  miss px  holds  delay ms\n");
     double secs = seconds;
     for (int i = 0; i <= MAX_BOTS; i++) {
         Bot *b = &bots[i];
@@ -272,20 +273,26 @@ static void run(const char *levels, const Scenario *sc, double seconds)
         CHECK(memcmp(b->m.tiles, ref->m.tiles, sizeof b->m.tiles) == 0);
         if (i > 0 && sc->no_missing) CHECK(st[i].missing == 0);
         if (i > 1 && sc->fair) CHECK(st[i].skipped == 0 && st[i].starved * 100 < st[i].used);
-        if (i > 0 && sc->jittery && (!sc->fair || i == 1))
+        double holds = b->nc.view_frames ? (double)b->nc.view_holds / b->nc.view_frames : 0;
+        double delay = b->nc.view_frames ? b->nc.view_delay_ms / b->nc.view_frames : 0;
+        if (i > 0 && sc->jittery && (!sc->fair || i == 1)) {
             CHECK(st[i].skipped_changes <= 5 && st[i].starved * 20 < st[i].used + st[i].starved);
+            CHECK(holds < 0.12); /* others drawn smoothly nearly always */
+        }
+        if (i > 0 && (sc->clean || (sc->fair && i > 1))) CHECK(holds < 0.01 && delay < 30);
         if (i > 0 && sc->clean) CHECK(st[i].skipped == 0 && st[i].starved * 100 < st[i].used);
         double alive = i == MAX_BOTS ? secs - 25 : secs;
         const LagStats *us = lagsim_stats(b->up), *ds = lagsim_stats(b->down);
         double steps = st[i].used + st[i].starved;
-        printf("  %-4s  %6.0f / %-6.0f  %6.1f / %-7.1f  %5.1f%% (%4u)      %5u   %5.1f%%  %4u  %6.1f%%   %6.2f  %5.1f%%\n",
+        printf("  %-4s  %6.0f / %-6.0f  %6.1f / %-7.1f  %5.1f%% (%4u)      %5u   %5.1f%%  %4u  %6.1f%%   %6.2f  %5.1f%%  %6.1f\n",
                i == 0 ? "ref" : i == MAX_BOTS ? "new" : (char[]){ (char)('0' + i), 0 }, percentile(b, 0.5),
                percentile(b, 0.95), us->bytes * 8 / 1000.0 / (alive + 3), ds->bytes * 8 / 1000.0 / (alive + 3),
                steps ? 100.0 * st[i].skipped / steps : 0, st[i].skipped_changes, st[i].missing,
                steps ? 100.0 * st[i].starved / steps : 0, st[i].max_queue,
                b->predicted ? 100.0 * b->matched / b->predicted : 0,
                b->predicted > b->matched ? b->miss_px / (b->predicted - b->matched) : 0,
-               b->nc.view_frames ? 100.0 * b->nc.view_holds / b->nc.view_frames : 0);
+               b->nc.view_frames ? 100.0 * b->nc.view_holds / b->nc.view_frames : 0,
+               b->nc.view_frames ? b->nc.view_delay_ms / b->nc.view_frames : 0);
         if (i > 0) printf("        link up: %u lost, %u queue drops, %u resent, %u stale  down: %u lost, %u queue drops, %u resent, %u stale, max %.0f ms\n",
                           us->lost, us->queue_drops, us->retransmits, us->reorder_drops, ds->lost, ds->queue_drops,
                           ds->retransmits, ds->reorder_drops, ds->max_delay_ms);

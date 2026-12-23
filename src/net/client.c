@@ -1,9 +1,22 @@
 #include "net/client.h"
 
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define STEP_NS (1000000000.0 / SIM_HZ)
 #define MAX_LERP 24 /* px; a sprite that moved further (wrap-around, respawn) jumps */
+
+/* The view delay: other objects are drawn this far behind the server's newest step, so that
+ * the next snapshot has nearly always arrived. It is the 98th percentile of how far the newest
+ * snapshot lagged at the drawn frames, sampled as the most per 1/60 s whatever the display rate,
+ * over the last NC_LATE samples, which covers late and lost snapshots alike; a fixed multiple of the mean lateness fell short on jittery paths. Changes
+ * are eased in by slowing or speeding up playback, so nothing jumps back. */
+#define VIEW_DELAY_MAX (18 * STEP_NS) /* 300 ms */
+#define VIEW_PERCENTILE 0.98
+#define VIEW_SLOWER 0.1 /* the delay grows by at most this share of the time passed */
+#define VIEW_FASTER 0.1 /* and shrinks by at most this share */
 
 static uint8_t g_buf[NET_PACKET_MAX];
 static GameEvent g_events[4096];
@@ -46,7 +59,6 @@ static void got_snapshot(NetClient *c, Reader *r, uint64_t now_ns)
     double sample = v->frame * STEP_NS - (double)now_ns;
     if (c->count == 0 || sample > c->offset_ns) c->offset_ns = sample;
     else c->offset_ns += (sample - c->offset_ns) * 0.02;
-    c->jitter_ns += (c->offset_ns - sample - c->jitter_ns) * 0.05;
     c->arrival[slot] = now_ns;
     c->latest = slot;
     if (c->count < NC_HISTORY) c->count++;
@@ -212,15 +224,44 @@ static const View *with_prediction(NetClient *c, const View *v)
     return o;
 }
 
+static int cmp_float(const void *a, const void *b)
+{
+    float x = *(const float *)a, y = *(const float *)b;
+    return (x > y) - (x < y);
+}
+
+/* See VIEW_DELAY_MAX. */
+static double view_delay(NetClient *c, uint64_t now_ns)
+{
+    float late = (float)((double)now_ns + c->offset_ns - c->history[c->latest].frame * STEP_NS);
+    if (late > c->late_max || c->late_sample_ns == 0) c->late_max = late;
+    if (c->late_sample_ns == 0 || now_ns - c->late_sample_ns >= (uint64_t)(1e9 / 60) - 1000) {
+        c->late_ns[c->late_count++ % NC_LATE] = c->late_max;
+        c->late_sample_ns = now_ns;
+        c->late_max = -1e30f;
+        int n = c->late_count < NC_LATE ? (int)c->late_count : NC_LATE;
+        static float sorted[NC_LATE];
+        memcpy(sorted, c->late_ns, (size_t)n * sizeof sorted[0]);
+        qsort(sorted, (size_t)n, sizeof sorted[0], cmp_float);
+        double target = sorted[(int)(VIEW_PERCENTILE * (n - 1))] + 3e6; /* a margin */
+        c->delay_target = target < STEP_NS ? STEP_NS : target > VIEW_DELAY_MAX ? VIEW_DELAY_MAX : target;
+    }
+    double target = c->delay_target;
+    double dt = c->last_view_ns && now_ns > c->last_view_ns ? (double)(now_ns - c->last_view_ns) : 0;
+    if (dt > 1e8) dt = 1e8;
+    c->last_view_ns = now_ns;
+    if (c->delay_ns == 0) c->delay_ns = target;
+    else if (target > c->delay_ns) c->delay_ns = fmin(target, c->delay_ns + dt * VIEW_SLOWER);
+    else c->delay_ns = fmax(target, c->delay_ns - dt * VIEW_FASTER);
+    c->view_delay_ms += c->delay_ns / 1e6;
+    return c->delay_ns;
+}
+
 const View *netclient_view(NetClient *c, uint64_t now_ns)
 {
     if (c->latest < 0) return NULL;
     c->view_frames++;
-    /* the server time to show: one step behind the newest snapshot we expect to have, plus
-     * room for late ones */
-    double delay = STEP_NS + 2 * c->jitter_ns;
-    if (delay > 6 * STEP_NS) delay = 6 * STEP_NS;
-    double t = (double)now_ns + c->offset_ns - delay;
+    double t = (double)now_ns + c->offset_ns - view_delay(c, now_ns);
     const View *a = NULL, *b = NULL;
     for (int k = 0; k < c->count; k++) { /* newest first */
         const View *v = &c->history[(c->latest - k + NC_HISTORY) % NC_HISTORY];

@@ -11,6 +11,7 @@
 
 #define NC_HISTORY 8  /* snapshots kept for interpolation */
 #define NC_INPUTS  64 /* inputs kept for prediction (about 1 s) */
+#define NC_LATE    128 /* lateness samples for the view delay: about 2 s, one per 1/60 s */
 
 typedef enum NetClientState {
     NC_CONNECTING, /* waiting for S_WELCOME */
@@ -44,9 +45,15 @@ typedef struct NetClient {
     uint64_t arrival[NC_HISTORY];
     int count, latest;
     double offset_ns;                   /* server frame time minus local time, smoothed */
-    double jitter_ns;                   /* average lateness of snapshots against offset_ns */
+    float late_ns[NC_LATE];             /* how far the newest snapshot lagged, the most per 1/60 s */
+    uint32_t late_count;
+    float late_max;                     /* the most since the last sample */
+    uint64_t late_sample_ns;            /* when the last sample was taken */
+    double delay_target, delay_ns;      /* how far behind the server the view is (to be) drawn */
+    uint64_t last_view_ns;
     View out;                           /* the interpolated view */
     uint32_t view_frames, view_holds;   /* netclient_view calls; those past the newest snapshot */
+    double view_delay_ms;               /* the sum of delay_ns over those calls, in ms */
 } NetClient;
 
 /* Takes ownership of host. The hello goes out when the transport reports the connection. */
@@ -63,8 +70,9 @@ bool netclient_is_host(const NetClient *c);
 void netclient_pause(NetClient *c, bool on);
 /* The latest snapshot, or NULL before the first one. */
 const View *netclient_latest(const NetClient *c);
-/* The view to draw at now_ns: a little behind the server (one step plus the jitter),
- * positions interpolated, the local players predicted. NULL before the first snapshot. */
+/* The view to draw at now_ns: a little behind the server, so that a snapshot is nearly always
+ * there to interpolate towards (see netclient_view in client.c), positions interpolated, the
+ * local players predicted. NULL before the first snapshot. */
 const View *netclient_view(NetClient *c, uint64_t now_ns);
 /* Local player k's state after all inputs sent so far, or false when it is not predicted
  * (not playing, paused, dying). */

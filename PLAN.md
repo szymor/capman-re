@@ -143,7 +143,22 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
   | broadband, steady 150 ms, blackout, bandwidth cap, clocks | unchanged | 0 | unchanged | unchanged |
 
   The price is input delay on jittery paths (about 90 ms more on mobile). Your own player is predicted, so you do not feel it; the others see your moves that much later.
-  - **Other players stutter** when snapshots are late: the interpolation delay is one step plus twice the mean lateness, capped at 100 ms, which is too little for a jittery path (16–21% of frames held on mobile).
+- **View delay, fixed:** other objects are drawn as far behind the server as the newest snapshot lagged at the 98th percentile of the last 2 s (sampled as the most per 1/60 s, whatever the display rate), plus 3 ms, from one step up to 300 ms (`client.c`, `VIEW_DELAY_MAX`). Lost snapshots count as well as late ones. Changes are eased in by playing at 90–110% speed, so nothing jumps back.
+  - Tuned on the scenarios: a 4 s window and fast growth kept 176 ms of delay all the time on the path with a 500 ms stall every 10 s, though a stall cannot be covered anyway.
+  - New checks: under 12% of frames held on the jittery paths, and under 1% held with under 30 ms of delay on good ones.
+
+  | path | frames held | others drawn behind by |
+  |---|---|---|
+  | broadband | 0.7% → 0.1% | 20 ms |
+  | Wi-Fi/DSL | 8.6% → 2.6% | 57 ms |
+  | mobile | 18% → 7.8% | 165 ms |
+  | steady 150 ms | 4.1% → 1.4% | 30 ms |
+  | 500 ms stall every 10 s | 7.6% → 4.9% | 84 ms |
+  | 2 s blackout | 6.6% → 5.1% | 46 ms |
+  | host upload 256 kbit/s | 18% → 2.8% | 51 ms |
+
+  At a 144 Hz display rate the results are about the same (slightly fewer frames held for a little more delay). Left on mobile: bursts of loss longer than what 300 ms covers, and the blackout's 2 s, which nothing can cover.
+  - **Other players stuttered** when snapshots were late: the interpolation delay was one step plus twice the mean lateness, capped at 100 ms, which was too little for a jittery path (16–21% of frames held on mobile).
   - **Bandwidth:** each client takes about 150 kbit/s down (a ~310-byte snapshot every step) and 26 kbit/s up. A home host with 3 remote players needs about 450 kbit/s of upload; at 256 kbit/s, 46% of the snapshots are dropped and the round trip rises to 350 ms.
 
 ## Layout
