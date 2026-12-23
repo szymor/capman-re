@@ -60,7 +60,9 @@ static struct {
     bool have_preview;
     LevelData preview;
     int preview_color;
-    Image tiles, weapons; /* at half size, for the level thumbnail */
+    Image tiles, weapons; /* for the level thumbnail */
+    Image thumb;          /* the chosen level at full size, drawn scaled down */
+    bool thumb_stale;
     /* error screen (ErrorScreen_ctor 0x4071f0) */
     FrameBox error;
     bool error_open;
@@ -129,28 +131,48 @@ static void load_preview(int index)
     M.have_preview = index >= 0 && index < M.level_count &&
                      level_load_file(&M.preview, M.levels[index].path, err, sizeof err) == 0;
     M.preview_color = M.have_preview && M.preview.wall_color >= 0 ? M.preview.wall_color : SDL_rand(3);
+    M.thumb_stale = true; /* built when next drawn: this may run while the menu box is the target */
 }
 
-/* The thumbnail (Gfx_LoadThumbnail 0x40b110): the level at half size, 12 px a tile, from the
- * half-size sheets (DirectDraw's stretch blit takes every other pixel). Walls in the level's
- * colour, floor everywhere else; capsules are left out and mines drawn. The original's levels
- * were all 21 columns wide, drawn from x 450; other widths are centred on the same middle. */
-static void draw_preview(int cx, int y)
+/* The thumbnail. Gfx_LoadThumbnail 0x40b110 draws the level at half size (12 px a tile) at
+ * (450, 200): walls in the level's colour, floor everywhere else, capsules left out, mines
+ * drawn. Here the same picture is built at full size and scaled to fill the free area right of
+ * the list, below the logo, keeping its proportions. */
+#define THUMB_X0 (UI_X0 + BOX_X + 270 + 20) /* right of the custom level list */
+#define THUMB_X1 (CANVAS_W - 20)
+#define THUMB_Y0 165 /* below the logo */
+#define THUMB_Y1 585
+
+static void build_thumb(void)
 {
-    if (!M.have_preview) return;
     const LevelData *lv = &M.preview;
-    const int c = TILE_SIZE / 2;
-    int x = cx - lv->w * c / 2;
+    M.thumb_stale = false;
+    if (M.thumb.tex && (M.thumb.w != lv->w * TILE_SIZE || M.thumb.h != lv->h * TILE_SIZE)) image_free(&M.thumb);
+    if (!M.thumb.tex && !image_create_target(&M.thumb, lv->w * TILE_SIZE, lv->h * TILE_SIZE)) return;
+    image_set_smooth(&M.thumb, true);
+    video_set_target(&M.thumb);
     for (int r = 0; r < lv->h; r++)
         for (int q = 0; q < lv->w; q++) {
-            int t = lv->tiles[r][q], dx = x + q * c, dy = y + r * c;
+            int t = lv->tiles[r][q], dx = q * TILE_SIZE, dy = r * TILE_SIZE;
             if (tile_is_wall((uint8_t)t)) {
-                video_blit(&M.tiles, t * c, M.preview_color * c, c, c, dx, dy);
+                video_blit(&M.tiles, t * TILE_SIZE, M.preview_color * TILE_SIZE, TILE_SIZE, TILE_SIZE, dx, dy);
                 continue;
             }
-            video_blit(&M.tiles, 0, 0, c, c, dx, dy); /* floor */
-            if (t == TILE_MINE) video_blit(&M.weapons, 216 / 2, 120 / 2, c, c, dx, dy);
+            video_blit(&M.tiles, 0, 0, TILE_SIZE, TILE_SIZE, dx, dy); /* floor */
+            if (t == TILE_MINE) video_blit(&M.weapons, 216, 120, TILE_SIZE, TILE_SIZE, dx, dy);
         }
+    video_set_target(NULL);
+}
+
+static void draw_preview(void)
+{
+    if (!M.have_preview) return;
+    if (M.thumb_stale) build_thumb();
+    if (!M.thumb.tex) return;
+    float k = SDL_min((float)(THUMB_X1 - THUMB_X0) / M.thumb.w, (float)(THUMB_Y1 - THUMB_Y0) / M.thumb.h);
+    int w = (int)(M.thumb.w * k), h = (int)(M.thumb.h * k);
+    video_blit_scaled(&M.thumb, 0, 0, M.thumb.w, M.thumb.h, (THUMB_X0 + THUMB_X1 - w) / 2, (THUMB_Y0 + THUMB_Y1 - h) / 2, w,
+                      h, 255);
 }
 
 /* ---- pages ---------------------------------------------------------------------------- */
@@ -767,7 +789,7 @@ bool menu_open(int top_ten)
 {
     memset(&M, 0, sizeof M);
     input_set_pad_nav(PAD_NAV_MENU);
-    if (!image_load_half(&M.tiles, asset_path("gfx/tiles.png")) || !image_load_half(&M.weapons, asset_path("gfx/weapons.png")))
+    if (!image_load(&M.tiles, asset_path("gfx/tiles.png")) || !image_load(&M.weapons, asset_path("gfx/weapons.png")))
         return false;
     cursor_init(&M.cursor);
     M.top_ten = top_ten;
@@ -794,6 +816,7 @@ void menu_close(void)
     if (M.error_open) framebox_free(&M.error);
     image_free(&M.tiles);
     image_free(&M.weapons);
+    image_free(&M.thumb);
     free(M.levels);
     discovery_close(M.finder);
     input_text_mode(false);
@@ -890,7 +913,7 @@ MenuResult menu_frame(float dt, MenuChoice *choice)
         break;
     default: break;
     }
-    if (M.page == PAGE_CUSTOM && M.mode != MODE_SLIDE_OUT && M.mode != MODE_SLIDE_IN) draw_preview(UI_X0 + 450 + 21 * TILE_SIZE / 4, 200);
+    if (M.page == PAGE_CUSTOM && M.mode != MODE_SLIDE_OUT && M.mode != MODE_SLIDE_IN) draw_preview();
     if (M.page == PAGE_GAMES && M.mode != MODE_SLIDE_OUT) poll_games();
     if (M.mode != MODE_CREDITS) cursor_update(&M.cursor, dt);
     if (M.error_open) framebox_draw(&M.error, UI_X0 + 200, 200, 255);
