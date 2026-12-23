@@ -23,13 +23,15 @@
  * more: trimming to the exact target would make a steady path run out after every trim), one
  * input per step, preferring inputs identical to the next one, so bunched arrivals are kept
  * and a turn or shot is lost only when there is no repeat to drop instead. A queue far beyond
- * the target (after a stall) holds stale inputs: it is cut at once. */
+ * the target (after a stall) holds stale inputs: it is cut at once, again dropping repeats first
+ * (after a stall they are mostly the same held direction, so nothing is lost). Tuned on the
+ * lag scenarios (tests/test_lag.c) over several seeds; see PLAN.md, phase 11. */
 #define INPUT_QUEUE      32 /* inputs received ahead of the steps that use them */
 #define INPUT_TARGET_MAX 8  /* 133 ms */
 #define INPUT_WINDOW     60 /* steps over which the standing queue is measured */
 #define INPUT_SHORT      2  /* times run out in a window that raise the target */
 #define INPUT_CALM       5  /* windows without running out before the target comes down */
-#define INPUT_STALE      8  /* inputs beyond the target that are cut at once */
+#define INPUT_STALE      4  /* inputs beyond the target that are cut at once */
 #define SENT_KEEP        32 /* snapshots kept per client as bases for the next ones (~0.5 s) */
 #define EVENT_KEEP       4096 /* recent events, numbered, for the snapshots that carry them; a
                                  client further behind gets the level again (a resync) */
@@ -443,6 +445,14 @@ static void drop_input(Client *c, int i)
     c->queue_count--;
 }
 
+/* The input best dropped: the oldest one identical to the next (nothing is lost), else the oldest. */
+static int input_to_drop(Client *c)
+{
+    for (int i = 0; i + 1 < c->queue_count; i++)
+        if (same_input(c, i, i + 1)) return i;
+    return 0;
+}
+
 static void handle_packet(Server *s, Client *c, const uint8_t *data, size_t len)
 {
     if (len == 0) return;
@@ -574,11 +584,9 @@ static void next_input(Client *c)
     c->queue_count--;
     c->stats.used++;
     if (c->queue_count < c->window_min) c->window_min = c->queue_count;
-    while (c->queue_count > c->target + INPUT_STALE) drop_input(c, 0); /* stale: catch up */
+    while (c->queue_count > c->target + INPUT_STALE) drop_input(c, input_to_drop(c)); /* stale: catch up */
     if (c->to_drop > 0 && c->queue_count > c->target + 1) { /* a standing queue: trim one */
-        int i = 0;
-        while (i + 1 < c->queue_count && !same_input(c, i, i + 1)) i++;
-        drop_input(c, i + 1 < c->queue_count ? i : 0);
+        drop_input(c, input_to_drop(c));
         c->to_drop--;
     }
 }

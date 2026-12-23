@@ -339,7 +339,7 @@ static void run(const char *levels, const Scenario *sc, double seconds)
         double holds = b->nc.view_frames ? (double)b->nc.view_holds / b->nc.view_frames : 0;
         double delay = b->nc.view_frames ? b->nc.view_delay_ms / b->nc.view_frames : 0;
         if (i > 0 && sc->jittery && (!sc->fair || i == 1)) {
-            CHECK(st[i].skipped_changes <= 5 && st[i].starved * 20 < st[i].used + st[i].starved);
+            CHECK(st[i].skipped_changes <= 2 && st[i].starved * 20 < st[i].used + st[i].starved);
             CHECK(holds < 0.12); /* others drawn smoothly nearly always */
         }
         /* a snapshot every 33 ms (NET_SNAPSHOT_EVERY): others drawn about one interval behind */

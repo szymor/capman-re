@@ -133,7 +133,7 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
   - Only a standing queue is trimmed: the least left over in a window, beyond the target plus one. It goes one input per step, an input identical to the next one first, so bunched arrivals are kept and a turn or shot is lost only when no repeat can go instead.
   - More than 8 beyond the target (after a stall) are stale and cut at once. The queue holds 32.
   - Running out stays cheap: the last input is held, usually rightly, and the late one is used a step later.
-  - Tuned on the scenarios: raising the target on every empty step pushed it to the top after any stall; trimming to the exact target made steady paths run out after every trim; a stale cut of 5 lost more turns on mobile, 10 kept more lag after stalls.
+  - Tuned on the scenarios: raising the target on every empty step pushed it to the top after any stall; trimming to the exact target made steady paths run out after every trim; a stale cut of 5 lost more turns on mobile, 10 kept more lag after stalls. (Re-tuned below on the corrected simulator: the stale cut is now 4.)
   - New checks: on the jittery paths each client loses at most 5 turns or shots a minute and runs out on under 5% of steps (the old server fails them 7 times).
 
   | path (averages per client) | round trip p50/p95 | turns or shots lost / min | steps short | prediction exact |
@@ -209,6 +209,18 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
   | steps starved on mobile | 1.5% | 2.2% |
 
   - The cost is a step of input delay on steady paths: the server uses inputs at a steady delay, and that delay must cover the input that waited a step to be sent, so its partner waits too. Your own player is predicted, so you do not feel it; the others see your moves 17 ms later. On jittery paths the jitter buffer already held that much, so nothing changes there. Prediction is unchanged. Protocol version 5 (an older server refuses 16 inputs).
+- **Jitter buffer re-tuned** on the corrected simulator, with inputs in pairs: 540 settings (window 30/60/120 steps, 1–3 shortfalls to raise the target, 2–10 calm windows to lower it, stale cut 4–16, slack 0–2) over every scenario on two seeds, the choice checked on four more.
+  - Most turns and shots lost to the buffer came from the stale cut after a stall, which dropped the oldest inputs blindly. It now drops repeats first, like the trim: lost changes per run (all bots, all scenarios) 31.5 → 1.5 with the same latency. `test_lag` allows 2 per bot on the jittery paths instead of 5 (the old cut fails it).
+  - With that, nothing beats the old window, shortfall, calm and slack settings on every measure, so they stay. A smaller stale cut (8 → 4) became cheap and clears the backlog after a stall sooner:
+
+  | over all lagged bots, 4 seeds the sweep did not use | stale cut 8 | stale cut 4 |
+  |---|---|---|
+  | input round trip, p50 / p95 | 158 / 182 ms | 154 / 172 ms |
+  | p95 after 500 ms stalls | 188 ms | 124 ms |
+  | steps starved | 1.22% | 1.39% |
+  | predictions exact | 96.5% | 96.9% |
+
+  - Not yet re-tuned on the corrected simulator: the view delay (percentile, margin, window), which was tuned on the old one too.
 
 ## Layout
 ```
