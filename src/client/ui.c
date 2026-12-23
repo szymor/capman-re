@@ -138,11 +138,18 @@ void ui_draw_background_plain(void)
     video_blit_scaled(&g_background, 0, (g_background.h - sh) / 2, g_background.w, sh, 0, 0, CANVAS_W, CANVAS_H, 255);
 }
 
+void ui_draw_logo(float level)
+{
+    /* the logo, blended in at (320, 30); level 1 is the original's half-translucent blit */
+    if (level <= 0) return;
+    if (level > 1) level = 1;
+    video_blit_alpha(&g_logo, 0, 0, 480, 120, UI_X0 + 320, 30, (uint8_t)(UI_HALF * level));
+}
+
 void ui_draw_background(void)
 {
     ui_draw_background_plain();
-    /* the logo, blended in at (320, 30) */
-    video_blit_alpha(&g_logo, 0, 0, 480, 120, UI_X0 + 320, 30, UI_HALF);
+    ui_draw_logo(1);
 }
 
 void ui_text_centered(int cx, int y, const char *text)

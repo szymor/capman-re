@@ -44,6 +44,7 @@ typedef struct CustomLevel {
 
 static struct {
     int page, next_page, back_page;
+    float logo; /* the logo's level, 0..1: faded out on the custom level page */
     int mode;
     FrameBox box;
     bool have_box;
@@ -789,6 +790,7 @@ static void handle_keys(void)
 bool menu_open(int top_ten)
 {
     memset(&M, 0, sizeof M);
+    M.logo = 1;
     input_set_pad_nav(PAD_NAV_MENU);
     if (!image_load(&M.tiles, asset_path("gfx/tiles.png")) || !image_load(&M.weapons, asset_path("gfx/weapons.png")))
         return false;
@@ -877,12 +879,20 @@ static void poll_games(void)
     font_draw(&g_font, x, y + 60, buf, true);
 }
 
+#define LOGO_FADE_SPEED 3.0f /* per second: about as long as a page's slide out */
+
 /* Menu_Run 0x40e670 */
 MenuResult menu_frame(float dt, MenuChoice *choice)
 {
     handle_keys();
-    if (M.page == PAGE_CUSTOM) ui_draw_background_plain(); /* no logo: the thumbnail has the room */
-    else ui_draw_background();
+    /* No logo on the custom level page: the thumbnail has the room. It fades while the box slides
+     * out towards that page, and back while it slides out of it. */
+    int logo_page = M.mode == MODE_SLIDE_OUT ? M.next_page : M.page;
+    float logo_target = logo_page == PAGE_CUSTOM ? 0.0f : 1.0f;
+    if (M.logo < logo_target) M.logo = SDL_min(M.logo + dt * LOGO_FADE_SPEED, logo_target);
+    else M.logo = SDL_max(M.logo - dt * LOGO_FADE_SPEED, logo_target);
+    ui_draw_background_plain();
+    ui_draw_logo(M.logo);
     if (M.page != PAGE_CREDITS && M.have_box) {
         draw_values();
         framebox_draw(&M.box, UI_X0 + BOX_X, (int)M.y, UI_HALF);

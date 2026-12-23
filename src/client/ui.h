@@ -64,6 +64,7 @@ void ui_shutdown(void);
 void ui_draw_background(void);
 /* The background picture alone. */
 void ui_draw_background_plain(void);
+void ui_draw_logo(float level); /* 0 hidden .. 1 as ui_draw_background draws it */
 /* Text centred on x the way the original does it: x - length * 5. */
 void ui_text_centered(int cx, int y, const char *text);
 /* A black overlay for fades: level 0 = none, 1 = black. */
