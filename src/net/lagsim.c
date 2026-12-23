@@ -116,14 +116,16 @@ static bool blacked_out(const Lag *l, uint64_t t)
     return t >= a && t < a + ms_ns(l->p.blackout_ms);
 }
 
-/* When one attempt that leaves the link at d arrives. */
-static uint64_t arrive(Lag *l, PeerState *ps, uint64_t d)
+/* When one attempt that leaves the link at d arrives. A packet does not overtake the ones
+ * that left before it; a retransmission, which leaves later (now + its timeout), does not hold
+ * back the packets sent in the meantime either, so it leaves the path's order alone. */
+static uint64_t arrive(Lag *l, PeerState *ps, uint64_t d, bool later)
 {
     double j = l->p.jitter_ms > 0 ? exponential(l, l->p.jitter_ms) : 0;
     uint64_t a = d + ms_ns(l->p.delay_ms + j);
     if (l->p.reorder > 0 && uniform(l) < l->p.reorder) return a; /* may overtake */
     if (a < ps->last_arrival_ns) a = ps->last_arrival_ns;
-    ps->last_arrival_ns = a;
+    if (!later) ps->last_arrival_ns = a;
     return a;
 }
 
@@ -177,7 +179,7 @@ static bool lag_send(NetHost *h, int peer, bool reliable, const void *data, size
             uint64_t d;
             bool ok = depart(l, ps, t, len, &d);
             if (ok && !blacked_out(l, d) && !lost(l, ps, len, d)) {
-                due = arrive(l, ps, d);
+                due = arrive(l, ps, d, attempt > 0);
                 break;
             }
             if (!ok) l->stats.queue_drops++;
@@ -198,7 +200,7 @@ static bool lag_send(NetHost *h, int peer, bool reliable, const void *data, size
             l->stats.lost++;
             return true;
         }
-        due = arrive(l, ps, d);
+        due = arrive(l, ps, d, false);
     }
     double took = (double)(due - now) / 1e6;
     if (took > l->stats.max_delay_ms) l->stats.max_delay_ms = took;
