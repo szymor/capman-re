@@ -28,6 +28,7 @@ typedef struct Client {
     int queue_head, queue_count;
     uint32_t last_queued;           /* newest seq received */
     bool is_host;                   /* the game host (see Roster) */
+    ServerClientStats stats;
 } Client;
 
 struct Server {
@@ -360,15 +361,18 @@ static void handle_packet(Server *s, Client *c, const uint8_t *data, size_t len)
         for (int i = 0; i < count; i++) {
             uint32_t sq = seq - (uint32_t)(count - 1 - i);
             if ((int32_t)(sq - c->last_queued) <= 0) continue; /* had it already */
+            if (c->last_queued && sq - c->last_queued > 1) c->stats.missing += sq - c->last_queued - 1;
             if (c->queue_count == INPUT_QUEUE) { /* drop the oldest */
                 c->queue_head = (c->queue_head + 1) % INPUT_QUEUE;
                 c->queue_count--;
+                c->stats.skipped++;
             }
             int slot = (c->queue_head + c->queue_count++) % INPUT_QUEUE;
             memset(c->queue[slot], 0, sizeof c->queue[slot]);
             for (int k = 0; k < n && k < c->n; k++) c->queue[slot][k] = in[i][k];
             c->queue_seq[slot] = sq;
             c->last_queued = sq;
+            if ((uint32_t)c->queue_count > c->stats.max_queue) c->stats.max_queue = (uint32_t)c->queue_count;
         }
         break;
     }
@@ -421,18 +425,39 @@ static void poll_network(Server *s)
     }
 }
 
+bool server_client_stats(const Server *s, int player, ServerClientStats *out)
+{
+    for (int i = 0; i < SERVER_MAX_CLIENTS; i++) {
+        const Client *c = &s->clients[i];
+        if (c->used && c->welcomed && c->n > 0 && c->slots[0] == player) {
+            *out = c->stats;
+            return true;
+        }
+    }
+    return false;
+}
+
 /* ---- stepping ----------------------------------------------------------------------- */
 
 /* One queued input per step; with none queued the last one is held. */
 static void next_input(Client *c)
 {
+    if (c->queue_count == 0) {
+        c->stats.starved++;
+        return;
+    }
+    uint8_t skipped[INPUT_QUEUE][NET_MAX_LOCAL];
+    int n_skipped = 0;
     do {
-        if (c->queue_count == 0) return;
         memcpy(c->input, c->queue[c->queue_head], sizeof c->input);
         c->seq = c->queue_seq[c->queue_head];
         c->queue_head = (c->queue_head + 1) % INPUT_QUEUE;
         c->queue_count--;
+        if (c->queue_count > INPUT_KEEP) memcpy(skipped[n_skipped++], c->input, sizeof c->input);
     } while (c->queue_count > INPUT_KEEP);
+    c->stats.used++;
+    c->stats.skipped += (uint32_t)n_skipped;
+    for (int i = 0; i < n_skipped; i++) c->stats.skipped_changes += memcmp(skipped[i], c->input, sizeof c->input) != 0;
 }
 
 static void step(Server *s)

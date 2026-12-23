@@ -215,6 +215,7 @@ static const View *with_prediction(NetClient *c, const View *v)
 const View *netclient_view(NetClient *c, uint64_t now_ns)
 {
     if (c->latest < 0) return NULL;
+    c->view_frames++;
     /* the server time to show: one step behind the newest snapshot we expect to have, plus
      * room for late ones */
     double delay = STEP_NS + 2 * c->jitter_ns;
@@ -230,7 +231,10 @@ const View *netclient_view(NetClient *c, uint64_t now_ns)
         b = v;
     }
     if (!a) return with_prediction(c, b); /* older than everything we have */
-    if (!b) return with_prediction(c, a); /* newer than everything: hold the newest */
+    if (!b) { /* newer than everything: hold the newest */
+        c->view_holds++;
+        return with_prediction(c, a);
+    }
     double f = (t - a->frame * STEP_NS) / ((double)(b->frame - a->frame) * STEP_NS);
 
     static int16_t index[VIEW_MAX_SPRITES];

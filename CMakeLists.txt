@@ -46,8 +46,12 @@ add_library(capman_net STATIC
     src/net/client.c
     src/net/enet_host.c
     src/net/discovery.c
+    src/net/lagsim.c
 )
 target_link_libraries(capman_net PUBLIC capman_sim)
+if(NOT WIN32)
+    target_link_libraries(capman_net PUBLIC m) # lagsim: log, pow
+endif()
 if(ENET_FOUND)
     target_link_libraries(capman_net PUBLIC PkgConfig::ENET)
     target_compile_definitions(capman_net PRIVATE CAPMAN_HAVE_ENET)
@@ -130,3 +134,7 @@ add_test(NAME sim COMMAND test_sim ${CMAKE_SOURCE_DIR}/assets/levels)
 add_executable(test_net tests/test_net.c)
 target_link_libraries(test_net PRIVATE capman_server)
 add_test(NAME net COMMAND test_net ${CMAKE_SOURCE_DIR}/assets/levels)
+
+add_executable(test_lag tests/test_lag.c)
+target_link_libraries(test_lag PRIVATE capman_server)
+add_test(NAME lag COMMAND test_lag ${CMAKE_SOURCE_DIR}/assets/levels)

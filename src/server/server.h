@@ -38,6 +38,16 @@ typedef struct ServerConfig {
 
 typedef struct Server Server;
 
+/* What happened to a client's inputs, for tests and diagnostics. */
+typedef struct ServerClientStats {
+    uint32_t used;            /* steps that took a new input */
+    uint32_t skipped;         /* inputs received but never used: the queue was cut to INPUT_KEEP */
+    uint32_t skipped_changes; /* skipped inputs that differed from the input used instead */
+    uint32_t missing;         /* inputs never received (more lost in a row than C_INPUT repeats) */
+    uint32_t starved;         /* steps with no new input: the last one was held */
+    uint32_t max_queue;       /* most inputs queued at once */
+} ServerClientStats;
+
 /* Fails only if memory runs out; a discovery port that cannot be opened is reported and
  * skipped. */
 Server *server_create(const ServerConfig *cfg);
@@ -55,5 +65,8 @@ bool server_thread_start(Server *s);
 void server_thread_stop(Server *s);
 
 uint64_t server_clock_ns(void);
+
+/* The stats of the client whose first player is player; false if there is none. */
+bool server_client_stats(const Server *s, int player, ServerClientStats *out);
 
 #endif

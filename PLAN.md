@@ -108,6 +108,27 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
 - **Credits compared** with the original under wine (215 s recorded at 5 fps against the port sampled every 4 s): the same stages in the same samples, from the logo to the contact list, with the same texts, positions, letter spacing, scroll speeds and keys. One difference, **fixed**: the original's credit box is opaque black inside (`DD_FillRect` black, blitted without a colour key); the port's was see-through, at first all of it, then (after the first fix) a 1 px line between the fill and the frame, which the original leaves unfilled but black. The whole box now goes down opaque. The logo and title cards are now pixel-identical inside the frame. Left: under the three dots of "SERIES GAME..." the port draws a dim red row (6 px) that the original shows black.
 - **Version:** the HUD's bottom line (and `capman-server`'s banner) shows the git commit (its short hash), with `+` for uncommitted changes, instead of "V 1.01". `cmake/version.cmake` writes it at every build.
 
+### 11. Network conditions (in progress)
+- **Simulator:** `src/net/lagsim.c` wraps any transport and shapes what it sends: one-way delay, jitter (exponential, on a first-in-first-out path, so delayed packets bunch up; a share may overtake), random loss per fragment, timed loss bursts, bandwidth with a drop-tail queue, periodic stalls and blackouts. It keeps ENet's guarantees as `enet_host.c` uses them: reliable packets are resent after RTT + 4 × variation (doubling) and arrive in order; unreliable ones may be lost, and an older one is dropped once a newer one has arrived. It runs on any clock, so tests are repeatable. Not modelled: ENet's own throttling and its disconnect timeout.
+- **Counters:** the server counts per client the inputs used, skipped (queue cut to `INPUT_KEEP`, and how many of those differed from the input used), never received, and steps starved (the last input held), plus the longest queue (`server_client_stats`). The client counts rendered frames that ran past the newest snapshot (`view_holds`).
+- **`tests/test_lag.c`** (ctest `lag`, under a second): 60 s deathmatches with three bots behind a simulated path and a reference bot on a perfect link, then every link made perfect: every client's level must then equal the reference's, on the same frame. Also checked: on a good path no input is skipped and under 1% of steps starve, one bad client leaves the others' numbers clean, and with random loss only no input goes missing. Everything else is printed as a table (`build/test_lag assets/levels [scenario]`).
+- **Findings** (per lagged client, 60 s):
+
+  | path | input round trip p50/p95 | inputs skipped / steps starved | turns or shots lost | prediction exact | frames held |
+  |---|---|---|---|---|---|
+  | broadband 10 ms ± 1 | 38 / 40 ms | 0 / 0.1% | 0 | 100% | 0.6% |
+  | Wi-Fi/DSL 30 ms ± 10, 1% loss | 110 / 129 ms | 1–3% / 2–3% | 5–8 | 87–97% | 8–9% |
+  | mobile 75 ms ± 25, 1% loss, bursts | 223 / 270 ms | 18–22% / 18–22% | 48–74 | 69–80% | 16–21% |
+  | 150 ms one way, steady | 348 / 358 ms | 0 / 0.6% | 0 | 98–100% | 4% |
+  | 500 ms Wi-Fi stall every 10 s | 79–93 ms | 4% / 4% | 2–27 | 99% (16 px misses) | 7–8% |
+  | 2 s blackout | 77 ms | 113 inputs never received | 0–3 | 99.8% | 6–7% |
+  | host upload 256 kbit/s for 3 | 348 ms | 0 / 0.1% | 0 | 99.8% | 18% |
+
+  - Nothing desynchronised in any scenario, joins and rejoins under lag included, and every client recovered from the blackout. A client on a bad path does not affect the others. Clock drift of ±0.1% and +1% is absorbed (a fast clock adds a step or two of input delay).
+  - **Jitter is the weak spot.** `INPUT_KEEP` = 2 is a jitter buffer of two steps (33 ms). Inputs that arrive bunched are cut down to two (skipped), and the gaps after them starve the server (the last input held). On the mobile path that is about one step in five, so turns and shots are lost and the client's prediction is corrected often.
+  - **Other players stutter** when snapshots are late: the interpolation delay is one step plus twice the mean lateness, capped at 100 ms, which is too little for a jittery path (16–21% of frames held on mobile).
+  - **Bandwidth:** each client takes about 150 kbit/s down (a ~310-byte snapshot every step) and 26 kbit/s up. A home host with 3 remote players needs about 450 kbit/s of upload; at 256 kbit/s, 46% of the snapshots are dropped and the round trip rises to 350 ms.
+
 ## Layout
 ```
 CMakeLists.txt

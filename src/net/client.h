@@ -46,6 +46,7 @@ typedef struct NetClient {
     double offset_ns;                   /* server frame time minus local time, smoothed */
     double jitter_ns;                   /* average lateness of snapshots against offset_ns */
     View out;                           /* the interpolated view */
+    uint32_t view_frames, view_holds;   /* netclient_view calls; those past the newest snapshot */
 } NetClient;
 
 /* Takes ownership of host. The hello goes out when the transport reports the connection. */
