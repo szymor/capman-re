@@ -255,7 +255,8 @@ ctest --test-dir build --output-on-failure
 | `net` | the protocol's encoding, and whole games through the server, in-process and over ENet |
 | `lag` | games through the server over simulated internet paths: broadband, Wi-Fi, mobile, long distance, stalls, a blackout, a capped host and more. It fails on any desync, and prints a table of round trips, traffic, lost inputs, prediction and stutter |
 
-`build/test_lag assets/levels [scenario]` runs one lag scenario by name and prints its table. For an
+`build/test_lag assets/levels [scenario]` runs one lag scenario by name and prints its table. `tools/test-server.sh build/capman-server` runs the built server for real, as CI does: it
+crashes its child under `--supervise`, expects a restart, and stops it. For an
 ASan/UBSan build, configure a second build folder with `-DCAPMAN_SANITIZE=ON`.
 
 ### Running the game from scripts

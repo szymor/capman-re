@@ -1,5 +1,5 @@
-# Builds and tests the port on Linux (plain and with ASan/UBSan) and Windows, and keeps the
-# Windows package as a build artifact. The original game (capman/) is not in the repository,
+# Builds and tests the port on Linux (plain and with ASan/UBSan) and Windows, runs the built
+# capman-server for real (tools/test-server.sh), and keeps the Windows package as a build artifact. The original game (capman/) is not in the repository,
 # so test_level checks the converted levels only.
 name: build
 
@@ -29,6 +29,10 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: ctest --test-dir build --output-on-failure
+      - name: Run the server
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: tools/test-server.sh build/capman-server
 
   windows:
     runs-on: windows-latest
@@ -54,6 +58,8 @@ jobs:
         run: tools/package-windows.sh -G Ninja -DCAPMAN_REQUIRE_ENET=ON
       - name: Test
         run: ctest --test-dir build-win --output-on-failure
+      - name: Run the packaged server
+        run: tools/test-server.sh dist/capman-win64/capman-server.exe
       - uses: actions/upload-artifact@v4
         with:
           name: capman-win64
