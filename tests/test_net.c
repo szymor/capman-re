@@ -414,6 +414,70 @@ static void test_lobby(const char *levels)
     server_destroy(s);
 }
 
+/* A host who never presses Enter: the game waits for ever, unless auto_continue_s is set
+ * (capman-server --auto-continue). Returns the phase after steps steps. */
+static GamePhase idle_host(Server *s, Bot *b, uint64_t *now, int steps)
+{
+    const uint64_t step = 1000000000ull / SIM_HZ;
+    for (int f = 0; f < steps; f++, *now += step) {
+        server_update(s, *now);
+        netclient_poll(&b->nc, &HANDLERS, &b->m, *now);
+        uint8_t none[NET_MAX_LOCAL] = { 0 };
+        netclient_input(&b->nc, none, *now);
+    }
+    const View *v = netclient_latest(&b->nc);
+    return v ? (GamePhase)v->phase : PHASE_READY;
+}
+
+static void test_auto_continue(const char *levels)
+{
+    for (int auto_s = 0; auto_s <= 1; auto_s++) {
+        ServerConfig cfg = { 0 };
+        cfg.opt = (GameOptions){ MODE_COOP, false, true, 4 };
+        snprintf(cfg.levels_dir, sizeof cfg.levels_dir, "%s", levels);
+        cfg.first_level = 1;
+        cfg.last_level = 32;
+        cfg.auto_continue_s = auto_s;
+        Server *s = server_create(&cfg);
+        static Bot b;
+        uint64_t now = 1000000000ull;
+        bot_join(&b, s, 1);
+        CHECK(idle_host(s, &b, &now, 50) == PHASE_READY); /* GET READY, under a second */
+        GamePhase p = idle_host(s, &b, &now, 30);
+        CHECK(auto_s ? p == PHASE_PLAYING : p == PHASE_READY);
+        if (!auto_s) CHECK(idle_host(s, &b, &now, 600) == PHASE_READY); /* the original: waits for ever */
+        netclient_close(&b.nc);
+        server_update(s, now);
+        server_destroy(s);
+    }
+    /* a deathmatch level ends after its minutes; the summary waits a second, then a new level */
+    ServerConfig cfg = { 0 };
+    cfg.opt = (GameOptions){ MODE_DEATHMATCH, false, true, 2 };
+    snprintf(cfg.levels_dir, sizeof cfg.levels_dir, "%s", levels);
+    cfg.first_level = 1;
+    cfg.last_level = 32;
+    cfg.auto_continue_s = 1;
+    Server *s = server_create(&cfg);
+    static Bot b;
+    uint64_t now = 1000000000ull;
+    bot_join(&b, s, 1);
+    int complete_at = -1, next_at = -1;
+    uint16_t level = 0;
+    for (int f = 0; f < 3 * 60 * SIM_HZ && next_at < 0; f++) {
+        GamePhase p = idle_host(s, &b, &now, 1);
+        if (f == 10) level = b.nc.level_id;
+        if (p == PHASE_LEVEL_COMPLETE && complete_at < 0) complete_at = f;
+        if (complete_at >= 0 && b.nc.level_id != level) next_at = f;
+    }
+    CHECK(complete_at > 115 * SIM_HZ && complete_at < 125 * SIM_HZ); /* about 2 minutes */
+    CHECK(next_at - complete_at >= SIM_HZ - 2 && next_at - complete_at <= SIM_HZ + 10);
+    printf("auto-continue: level complete at %.1f s, the next level %.2f s later\n", complete_at / (double)SIM_HZ,
+           (next_at - complete_at) / (double)SIM_HZ);
+    netclient_close(&b.nc);
+    server_update(s, now);
+    server_destroy(s);
+}
+
 /* Two clients over ENet on this machine, one of them found by LAN discovery. */
 static void test_enet(const char *levels)
 {
@@ -531,6 +595,7 @@ int main(int argc, char **argv)
     test_round_trips();
     for (int mode = MODE_COOP; mode <= MODE_EATMATCH; mode++) test_game(argv[1], (GameMode)mode);
     test_lobby(argv[1]);
+    test_auto_continue(argv[1]);
     test_enet(argv[1]);
     printf("%d failures\n", g_failures);
     return g_failures != 0;

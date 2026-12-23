@@ -71,6 +71,7 @@ struct Server {
     bool won;       /* co-op: the last level is complete */
     int level_no;
     uint32_t games; /* games started, varies the seed */
+    uint32_t waited; /* steps the game has waited for the host's confirmation (auto_continue_s) */
     uint32_t frame;
     uint64_t next_ns;
 
@@ -327,6 +328,7 @@ static void new_game(Server *s)
     }
     s->playing = true;
     s->paused = false;
+    s->waited = 0;
     if (s->cfg.log) printf("game started\n");
     start_next_level(s, true);
     send_roster(s);
@@ -607,6 +609,15 @@ static void step(Server *s)
      * other key, and the game is frozen behind it */
     game_step(g, input);
     flush_events(s);
+    /* auto_continue_s: a host who does not move the game on is not waited for forever (time
+     * paused does not count, as the return above skips it) */
+    bool waiting = g->phase == PHASE_READY || g->phase == PHASE_LEVEL_COMPLETE || g->phase == PHASE_GAME_OVER;
+    s->waited = waiting ? s->waited + 1 : 0;
+    if (waiting && s->cfg.auto_continue_s > 0 && s->waited >= (uint32_t)s->cfg.auto_continue_s * SIM_HZ) {
+        if (s->cfg.log) printf("continuing without the host\n");
+        s->waited = 0;
+        confirm(s);
+    }
 }
 
 uint64_t server_update(Server *s, uint64_t now_ns)

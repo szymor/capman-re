@@ -114,6 +114,7 @@ build/capman-server --mode deathmatch --name "My server"
 | `--name NAME` | name shown in LAN search | the host name |
 | `--seed N` | random seed | from the clock |
 | `--no-discovery` | do not answer LAN searches | |
+| `--auto-continue N` | after N seconds (1–3600) of waiting for the host's Enter, go on without it | wait, as the original |
 
 `capman-server --help` prints the options. The server logs joins, leaves and level changes to standard
 output, and stops cleanly on Ctrl+C (SIGINT) or SIGTERM. LAN search uses UDP port 26501. Players on
@@ -130,12 +131,22 @@ The server keeps running across matches without anyone tending it:
 - In coop, after game over or the last level, the host's Enter starts a new game. Deathmatch and
   eatmatch never end: they move on to another random level.
 
-It does **not** move from one level to the next by itself. Each level plays on its own: in deathmatch for
-`--minutes`, in eatmatch until the capsules are gone. Then the summary screen waits for the host player's
-Enter, as in the original. In coop the host's Enter also closes GET READY before every level and
-continues after game over. Until the host presses Enter, the others can only wait or leave. On a public
-server an idle host therefore holds everyone up at the end of each level, and there is no timeout, kick or
-vote to get past them. Other things it lacks:
+By default it does **not** move from one level to the next by itself. Each level plays on its own: in
+deathmatch for `--minutes`, in eatmatch until the capsules are gone. Then the summary screen waits for the
+host player's Enter, as in the original. In coop the host's Enter also closes GET READY before every level
+and continues after game over. Until the host presses Enter, the others can only wait or leave, so on a
+public server an idle host holds everyone up at the end of each level.
+
+`--auto-continue N` fixes that: after N seconds of waiting, the server goes on as if the host had pressed
+Enter, and logs "continuing without the host". Time spent paused does not count. The host can still press
+Enter sooner. A game started from the game's own menu always waits, as the original did. For a public
+server, for example:
+
+```bash
+build/capman-server --mode deathmatch --no-discovery --auto-continue 15
+```
+
+Other things it lacks:
 
 - One match per server, of at most 4 players. Run more servers on other ports for more.
 - No passwords, admin commands, ban list or player limit below 4.

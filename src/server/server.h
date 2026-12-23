@@ -34,6 +34,9 @@ typedef struct ServerConfig {
     bool discoverable;              /* answer LAN discovery queries */
     bool log;                       /* report joins, leaves and levels on stdout */
     bool lobby;                     /* wait for the host's C_START instead of starting at once */
+    int auto_continue_s;            /* move the game on after this many seconds when the host does
+                                       not (GET READY, level complete, game over); 0: wait, as the
+                                       original. capman-server --auto-continue; the game leaves it 0 */
 } ServerConfig;
 
 typedef struct Server Server;
