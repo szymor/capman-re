@@ -60,7 +60,7 @@ static struct {
     bool have_preview;
     LevelData preview;
     int preview_color;
-    Image tiles;
+    Image tiles, weapons; /* at half size, for the level thumbnail */
     /* error screen (ErrorScreen_ctor 0x4071f0) */
     FrameBox error;
     bool error_open;
@@ -131,23 +131,25 @@ static void load_preview(int index)
     M.preview_color = M.have_preview && M.preview.wall_color >= 0 ? M.preview.wall_color : SDL_rand(3);
 }
 
-/* The thumbnail: the level at a quarter of its size, centred on cx (the original's levels
- * were all 21 columns wide and drawn from a fixed left edge). */
+/* The thumbnail (Gfx_LoadThumbnail 0x40b110): the level at half size, 12 px a tile, from the
+ * half-size sheets (DirectDraw's stretch blit takes every other pixel). Walls in the level's
+ * colour, floor everywhere else; capsules are left out and mines drawn. The original's levels
+ * were all 21 columns wide, drawn from x 450; other widths are centred on the same middle. */
 static void draw_preview(int cx, int y)
 {
     if (!M.have_preview) return;
     const LevelData *lv = &M.preview;
-    const int c = TILE_SIZE / 4;
+    const int c = TILE_SIZE / 2;
     int x = cx - lv->w * c / 2;
-    video_fill_rect(x, y, lv->w * c, lv->h * c, (Color){ 0, 0, 0, 255 });
     for (int r = 0; r < lv->h; r++)
         for (int q = 0; q < lv->w; q++) {
-            int t = lv->tiles[r][q], col = -1, row = M.preview_color;
-            if (tile_is_wall((uint8_t)t)) col = t;
-            else if (t == TILE_CAPSULE) col = 16;
-            if (col >= 0)
-                video_blit_scaled(&M.tiles, col * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE, x + q * c, y + r * c,
-                                  c, c, 255);
+            int t = lv->tiles[r][q], dx = x + q * c, dy = y + r * c;
+            if (tile_is_wall((uint8_t)t)) {
+                video_blit(&M.tiles, t * c, M.preview_color * c, c, c, dx, dy);
+                continue;
+            }
+            video_blit(&M.tiles, 0, 0, c, c, dx, dy); /* floor */
+            if (t == TILE_MINE) video_blit(&M.weapons, 216 / 2, 120 / 2, c, c, dx, dy);
         }
 }
 
@@ -765,7 +767,8 @@ bool menu_open(int top_ten)
 {
     memset(&M, 0, sizeof M);
     input_set_pad_nav(PAD_NAV_MENU);
-    if (!image_load(&M.tiles, asset_path("gfx/tiles.png"))) return false;
+    if (!image_load_half(&M.tiles, asset_path("gfx/tiles.png")) || !image_load_half(&M.weapons, asset_path("gfx/weapons.png")))
+        return false;
     cursor_init(&M.cursor);
     M.top_ten = top_ten;
     M.players = 1;
@@ -790,6 +793,7 @@ void menu_close(void)
     if (M.have_box) framebox_free(&M.box);
     if (M.error_open) framebox_free(&M.error);
     image_free(&M.tiles);
+    image_free(&M.weapons);
     free(M.levels);
     discovery_close(M.finder);
     input_text_mode(false);
@@ -886,7 +890,7 @@ MenuResult menu_frame(float dt, MenuChoice *choice)
         break;
     default: break;
     }
-    if (M.page == PAGE_CUSTOM && M.mode != MODE_SLIDE_OUT && M.mode != MODE_SLIDE_IN) draw_preview(UI_X0 + 450 + 21 * TILE_SIZE / 8, 200);
+    if (M.page == PAGE_CUSTOM && M.mode != MODE_SLIDE_OUT && M.mode != MODE_SLIDE_IN) draw_preview(UI_X0 + 450 + 21 * TILE_SIZE / 4, 200);
     if (M.page == PAGE_GAMES && M.mode != MODE_SLIDE_OUT) poll_games();
     if (M.mode != MODE_CREDITS) cursor_update(&M.cursor, dt);
     if (M.error_open) framebox_draw(&M.error, UI_X0 + 200, 200, 255);
