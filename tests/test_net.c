@@ -478,6 +478,64 @@ static void test_auto_continue(const char *levels)
     server_destroy(s);
 }
 
+/* kick_idle_s (capman-server --kick-idle): an idle client is removed after that long in play
+ * and told why; an active one stays (and takes over as host). Panels do not count. */
+static void test_kick_idle(const char *levels)
+{
+    const uint64_t step = 1000000000ull / SIM_HZ;
+    for (int kick = 0; kick <= 10; kick += 10) {
+        ServerConfig cfg = { 0 };
+        cfg.opt = (GameOptions){ MODE_DEATHMATCH, false, true, 30 };
+        snprintf(cfg.levels_dir, sizeof cfg.levels_dir, "%s", levels);
+        cfg.first_level = 1;
+        cfg.last_level = 32;
+        cfg.kick_idle_s = kick;
+        Server *s = server_create(&cfg);
+        static Bot idle, busy;
+        uint64_t now = 1000000000ull;
+        bot_join(&idle, s, 1); /* first: the host */
+        bot_join(&busy, s, 1);
+        int kicked_at = -1;
+        for (int f = 0; f < 15 * SIM_HZ; f++, now += step) {
+            server_update(s, now);
+            netclient_poll(&idle.nc, &HANDLERS, &idle.m, now);
+            uint8_t none[NET_MAX_LOCAL] = { 0 };
+            netclient_input(&idle.nc, none, now);
+            bot_frame(&busy, now);
+            if (kicked_at < 0 && idle.nc.state == NC_REJECTED) kicked_at = f;
+        }
+        if (kick) {
+            CHECK(kicked_at >= 10 * SIM_HZ && kicked_at < 11 * SIM_HZ);
+            CHECK(strcmp(idle.nc.reject_reason, "Idle for too long") == 0);
+            CHECK(busy.nc.state == NC_JOINED && netclient_is_host(&busy.nc));
+            const View *v = netclient_latest(&busy.nc);
+            CHECK(v && v->phase == PHASE_PLAYING && !v->players[0].present && v->players[1].present);
+            printf("kick-idle: removed after %.2f s\n", kicked_at / (double)SIM_HZ);
+        } else {
+            CHECK(kicked_at < 0 && idle.nc.state == NC_JOINED && netclient_is_host(&idle.nc));
+        }
+        netclient_close(&idle.nc);
+        netclient_close(&busy.nc);
+        server_update(s, now);
+        server_destroy(s);
+    }
+    /* coop: an idle host at GET READY is not play: not removed */
+    ServerConfig cfg = { 0 };
+    cfg.opt = (GameOptions){ MODE_COOP, false, true, 4 };
+    snprintf(cfg.levels_dir, sizeof cfg.levels_dir, "%s", levels);
+    cfg.first_level = 1;
+    cfg.last_level = 32;
+    cfg.kick_idle_s = 10;
+    Server *s = server_create(&cfg);
+    static Bot b;
+    uint64_t now = 1000000000ull;
+    bot_join(&b, s, 1);
+    CHECK(idle_host(s, &b, &now, 20 * SIM_HZ) == PHASE_READY && b.nc.state == NC_JOINED);
+    netclient_close(&b.nc);
+    server_update(s, now);
+    server_destroy(s);
+}
+
 /* Two clients over ENet on this machine, one of them found by LAN discovery. */
 static void test_enet(const char *levels)
 {
@@ -596,6 +654,7 @@ int main(int argc, char **argv)
     for (int mode = MODE_COOP; mode <= MODE_EATMATCH; mode++) test_game(argv[1], (GameMode)mode);
     test_lobby(argv[1]);
     test_auto_continue(argv[1]);
+    test_kick_idle(argv[1]);
     test_enet(argv[1]);
     printf("%d failures\n", g_failures);
     return g_failures != 0;

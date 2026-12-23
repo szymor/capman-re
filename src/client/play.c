@@ -265,7 +265,8 @@ PlayResult play_frame(float dt, int *top_ten)
     netclient_poll(&P.net, &HANDLERS, NULL, SDL_GetTicksNS());
     if (P.net.state == NC_JOINED) P.was_joined = true;
     if (P.net.state == NC_REJECTED) {
-        set_error("Can't join game", P.net.reject_reason, "");
+        /* a server kick (capman-server --kick-idle) after joining, otherwise refused at the door */
+        set_error(P.was_joined ? "Removed from the game" : "Can't join game", P.net.reject_reason, "");
         return PLAY_TO_MENU;
     }
     if (P.net.state == NC_CLOSED) {

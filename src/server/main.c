@@ -16,6 +16,7 @@
  *   --no-discovery    do not answer LAN discovery
  *   --auto-continue N after N seconds of waiting for the host's Enter (GET READY, level
  *                     complete, game over), go on without it (default: wait, as the original)
+ *   --kick-idle N     remove a player whose keys have not changed for N seconds of play
  * SIGINT or SIGTERM stops it. */
 #define _POSIX_C_SOURCE 200809L
 #include "net/cthreads.h"
@@ -98,7 +99,7 @@ static int usage(void)
     fprintf(stderr, "usage: capman-server [--port N] [--mode coop|deathmatch|eatmatch] [--bugs yes|no]\n"
                     "                     [--blood yes|no] [--minutes N] [--first N] [--last N] [--level FILE]\n"
                     "                     [--levels DIR] [--name NAME] [--seed N] [--no-discovery]\n"
-                    "                     [--auto-continue SECONDS]\n");
+                    "                     [--auto-continue SECONDS] [--kick-idle SECONDS]\n");
     return 2;
 }
 
@@ -155,6 +156,10 @@ int main(int argc, char **argv)
             int n = atoi(v);
             if (n < 1 || n > 3600) return usage();
             cfg.auto_continue_s = n;
+        } else if (!strcmp(a, "--kick-idle")) {
+            int n = atoi(v);
+            if (n < 10 || n > 86400) return usage();
+            cfg.kick_idle_s = n;
         } else if (!strcmp(a, "--seed")) {
             cfg.seed = (uint32_t)strtoul(v, NULL, 10);
         } else {
@@ -192,6 +197,7 @@ int main(int argc, char **argv)
     printf("capman-server %s: %s, %s, bugs %s, port %u%s", CAPMAN_VERSION, cfg.name, MODES[cfg.opt.mode], cfg.opt.bugs ? "on" : "off",
            cfg.port, cfg.discoverable ? ", LAN discovery on" : "");
     if (cfg.auto_continue_s) printf(", continues without the host after %d s", cfg.auto_continue_s);
+    if (cfg.kick_idle_s) printf(", removes players idle for %d s", cfg.kick_idle_s);
     printf("\n");
 
     while (!g_stop) {

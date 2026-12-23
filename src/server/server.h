@@ -37,6 +37,9 @@ typedef struct ServerConfig {
     int auto_continue_s;            /* move the game on after this many seconds when the host does
                                        not (GET READY, level complete, game over); 0: wait, as the
                                        original. capman-server --auto-continue; the game leaves it 0 */
+    int kick_idle_s;                /* remove a client whose input has not changed for this many
+                                       seconds of play (not counting panels or pauses); 0: never.
+                                       capman-server --kick-idle; the game leaves it 0 */
 } ServerConfig;
 
 typedef struct Server Server;

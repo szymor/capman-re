@@ -115,6 +115,7 @@ build/capman-server --mode deathmatch --name "My server"
 | `--seed N` | random seed | from the clock |
 | `--no-discovery` | do not answer LAN searches | |
 | `--auto-continue N` | after N seconds (1–3600) of waiting for the host's Enter, go on without it | wait, as the original |
+| `--kick-idle N` | remove a player whose keys have not changed for N seconds of play (10–86400) | never |
 
 `capman-server --help` prints the options. The server logs joins, leaves and level changes to standard
 output, and stops cleanly on Ctrl+C (SIGINT) or SIGTERM. LAN search uses UDP port 26501. Players on
@@ -143,8 +144,14 @@ Enter sooner. A game started from the game's own menu always waits, as the origi
 server, for example:
 
 ```bash
-build/capman-server --mode deathmatch --no-discovery --auto-continue 15
+build/capman-server --mode deathmatch --no-discovery --auto-continue 15 --kick-idle 120
 ```
+
+`--kick-idle N` removes a player who has walked away, so they no longer take up a place or stand still as
+a target. Only time in play counts: not GET READY, the summaries or pauses. A removed player is taken back
+to the menu with "Removed from the game: Idle for too long", and can join again. If the host is removed,
+the player who has been there longest takes over. A computer with two players on it counts as idle only
+when neither of them moves.
 
 Other things it lacks:
 

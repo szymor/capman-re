@@ -43,6 +43,8 @@ typedef struct Client {
     int n;                          /* local players */
     uint8_t slots[NET_MAX_LOCAL];   /* their player indices */
     uint8_t input[NET_MAX_LOCAL];   /* the input of the current step */
+    uint8_t idle_input[NET_MAX_LOCAL]; /* kick_idle_s: the input that has not changed */
+    uint32_t idle;                  /* steps of play it has been unchanged */
     uint32_t seq;                   /* its seq: acknowledged in snapshots */
     uint8_t queue[INPUT_QUEUE][NET_MAX_LOCAL];
     uint32_t queue_seq[INPUT_QUEUE];
@@ -593,6 +595,28 @@ static void next_input(Client *c)
     }
 }
 
+/* kick_idle_s: a client whose input has not changed for that long during play is removed,
+ * told why (S_REJECT), so that one who walked away does not stay a target or, as the host,
+ * hold the game up. Only steps of play count: not panels, not pauses. */
+static void kick_idle(Server *s)
+{
+    for (int i = 0; i < SERVER_MAX_CLIENTS; i++) {
+        Client *c = &s->clients[i];
+        if (!c->used || !c->welcomed) continue;
+        if (memcmp(c->input, c->idle_input, sizeof c->input) != 0) {
+            memcpy(c->idle_input, c->input, sizeof c->input);
+            c->idle = 0;
+            continue;
+        }
+        if (++c->idle < (uint32_t)s->cfg.kick_idle_s * SIM_HZ) continue;
+        if (s->cfg.log)
+            for (int k = 0; k < c->n; k++)
+                printf("player %d removed: idle for %d s\n", c->slots[k] + 1, s->cfg.kick_idle_s);
+        reject(s, c->host, c->peer, "Idle for too long");
+        drop_client(s, c);
+    }
+}
+
 static void step(Server *s)
 {
     Game *g = &s->game;
@@ -609,6 +633,7 @@ static void step(Server *s)
      * other key, and the game is frozen behind it */
     game_step(g, input);
     flush_events(s);
+    if (s->cfg.kick_idle_s > 0 && g->phase == PHASE_PLAYING) kick_idle(s);
     /* auto_continue_s: a host who does not move the game on is not waited for forever (time
      * paused does not count, as the return above skips it) */
     bool waiting = g->phase == PHASE_READY || g->phase == PHASE_LEVEL_COMPLETE || g->phase == PHASE_GAME_OVER;
