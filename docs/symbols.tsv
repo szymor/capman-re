@@ -148,7 +148,7 @@
 410ac0	f	KeyName	DIK scancode -> name
 4111b0	f	MenuCursor_ctor
 411640	f	Net_ctor
-411de0	f	Net_Send	(message, guaranteed?)
+411de0	f	Net_Send	(message, to: 0 = everyone); guaranteed or not by message type
 411f20	f	Net_Poll
 4121c0	f	Net_HandleMessage
 4132c0	f	PauseMenu_ctor	pause / level complete / game over screen
