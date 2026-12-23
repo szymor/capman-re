@@ -12,8 +12,23 @@
 #define STEP_NS     (1000000000ull / SIM_HZ)
 #define MAX_CATCHUP 5
 #define LOG_MAX     8192 /* level events kept for clients that join during a level */
-#define INPUT_QUEUE 16   /* inputs received ahead of the steps that use them */
-#define INPUT_KEEP  2    /* inputs left queued after a step at most: bounds the input delay */
+/* Each client's inputs wait in a jitter buffer. Its target is how many inputs stay queued
+ * after a step: raised by one after a window in which the server ran out of the client's
+ * inputs INPUT_SHORT times or more (the path delivers them unevenly; a run of empty steps, as
+ * in a stall, counts once), lowered by one after INPUT_CALM windows without running out.
+ * Running out now and then is cheap: the last input is held, which is usually right (a
+ * direction is held for many steps), and the late input is used a step later.
+ * Only a standing queue is trimmed (the least left over in a window beyond the target and one
+ * more: trimming to the exact target would make a steady path run out after every trim), one
+ * input per step, preferring inputs identical to the next one, so bunched arrivals are kept
+ * and a turn or shot is lost only when there is no repeat to drop instead. A queue far beyond
+ * the target (after a stall) holds stale inputs: it is cut at once. */
+#define INPUT_QUEUE      32 /* inputs received ahead of the steps that use them */
+#define INPUT_TARGET_MAX 8  /* 133 ms */
+#define INPUT_WINDOW     60 /* steps over which the standing queue is measured */
+#define INPUT_SHORT      2  /* times run out in a window that raise the target */
+#define INPUT_CALM       5  /* windows without running out before the target comes down */
+#define INPUT_STALE      8  /* inputs beyond the target that are cut at once */
 
 typedef struct Client {
     bool used;
@@ -27,6 +42,9 @@ typedef struct Client {
     uint32_t queue_seq[INPUT_QUEUE];
     int queue_head, queue_count;
     uint32_t last_queued;           /* newest seq received */
+    int target;                     /* the jitter buffer (see INPUT_TARGET_MAX) */
+    int window_steps, window_min, window_short, calm, to_drop;
+    bool short_now;                 /* the last step found no input */
     bool is_host;                   /* the game host (see Roster) */
     ServerClientStats stats;
 } Client;
@@ -343,6 +361,25 @@ static void drop_client(Server *s, Client *c)
     }
 }
 
+static uint8_t *queued(Client *c, int i) { return c->queue[(c->queue_head + i) % INPUT_QUEUE]; }
+
+static bool same_input(Client *c, int i, int j) { return memcmp(queued(c, i), queued(c, j), sizeof c->input) == 0; }
+
+/* Remove the i-th queued input (0 = the oldest), counting whether a different input was lost. */
+static void drop_input(Client *c, int i)
+{
+    c->stats.skipped++;
+    const uint8_t *next = i + 1 < c->queue_count ? queued(c, i + 1) : NULL;
+    if (next ? memcmp(queued(c, i), next, sizeof c->input) != 0 : memcmp(queued(c, i), c->input, sizeof c->input) != 0)
+        c->stats.skipped_changes++;
+    for (int k = i; k > 0; k--) { /* close the gap from the older side */
+        memcpy(queued(c, k), queued(c, k - 1), sizeof c->input);
+        c->queue_seq[(c->queue_head + k) % INPUT_QUEUE] = c->queue_seq[(c->queue_head + k - 1) % INPUT_QUEUE];
+    }
+    c->queue_head = (c->queue_head + 1) % INPUT_QUEUE;
+    c->queue_count--;
+}
+
 static void handle_packet(Server *s, Client *c, const uint8_t *data, size_t len)
 {
     if (len == 0) return;
@@ -362,11 +399,7 @@ static void handle_packet(Server *s, Client *c, const uint8_t *data, size_t len)
             uint32_t sq = seq - (uint32_t)(count - 1 - i);
             if ((int32_t)(sq - c->last_queued) <= 0) continue; /* had it already */
             if (c->last_queued && sq - c->last_queued > 1) c->stats.missing += sq - c->last_queued - 1;
-            if (c->queue_count == INPUT_QUEUE) { /* drop the oldest */
-                c->queue_head = (c->queue_head + 1) % INPUT_QUEUE;
-                c->queue_count--;
-                c->stats.skipped++;
-            }
+            if (c->queue_count == INPUT_QUEUE) drop_input(c, 0);
             int slot = (c->queue_head + c->queue_count++) % INPUT_QUEUE;
             memset(c->queue[slot], 0, sizeof c->queue[slot]);
             for (int k = 0; k < n && k < c->n; k++) c->queue[slot][k] = in[i][k];
@@ -439,25 +472,44 @@ bool server_client_stats(const Server *s, int player, ServerClientStats *out)
 
 /* ---- stepping ----------------------------------------------------------------------- */
 
-/* One queued input per step; with none queued the last one is held. */
+/* One queued input per step; with none queued the last one is held. See INPUT_QUEUE for the
+ * jitter buffer. */
 static void next_input(Client *c)
 {
-    if (c->queue_count == 0) {
+    bool was_short = c->short_now;
+    c->short_now = c->queue_count == 0;
+    if (c->short_now) {
         c->stats.starved++;
-        return;
+        if (!was_short) c->window_short++;
+        c->window_min = 0;
+        c->to_drop = 0;
     }
-    uint8_t skipped[INPUT_QUEUE][NET_MAX_LOCAL];
-    int n_skipped = 0;
-    do {
-        memcpy(c->input, c->queue[c->queue_head], sizeof c->input);
-        c->seq = c->queue_seq[c->queue_head];
-        c->queue_head = (c->queue_head + 1) % INPUT_QUEUE;
-        c->queue_count--;
-        if (c->queue_count > INPUT_KEEP) memcpy(skipped[n_skipped++], c->input, sizeof c->input);
-    } while (c->queue_count > INPUT_KEEP);
+    if (++c->window_steps >= INPUT_WINDOW) {
+        if (c->window_min > c->target + 1) c->to_drop = c->window_min - c->target - 1;
+        if (c->window_short >= INPUT_SHORT && c->target < INPUT_TARGET_MAX) c->target++;
+        c->calm = c->window_short ? 0 : c->calm + 1;
+        if (c->calm >= INPUT_CALM && c->target > 0) {
+            c->target--;
+            c->calm = 0;
+        }
+        c->window_steps = 0;
+        c->window_short = 0;
+        c->window_min = INPUT_QUEUE;
+    }
+    if (c->short_now) return;
+    memcpy(c->input, c->queue[c->queue_head], sizeof c->input);
+    c->seq = c->queue_seq[c->queue_head];
+    c->queue_head = (c->queue_head + 1) % INPUT_QUEUE;
+    c->queue_count--;
     c->stats.used++;
-    c->stats.skipped += (uint32_t)n_skipped;
-    for (int i = 0; i < n_skipped; i++) c->stats.skipped_changes += memcmp(skipped[i], c->input, sizeof c->input) != 0;
+    if (c->queue_count < c->window_min) c->window_min = c->queue_count;
+    while (c->queue_count > c->target + INPUT_STALE) drop_input(c, 0); /* stale: catch up */
+    if (c->to_drop > 0 && c->queue_count > c->target + 1) { /* a standing queue: trim one */
+        int i = 0;
+        while (i + 1 < c->queue_count && !same_input(c, i, i + 1)) i++;
+        drop_input(c, i + 1 < c->queue_count ? i : 0);
+        c->to_drop--;
+    }
 }
 
 static void step(Server *s)

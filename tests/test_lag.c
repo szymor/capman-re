@@ -6,8 +6,8 @@
  * client's copy of the level agrees with the reference (nothing desynchronised). Along the way
  * it measures, per lagged bot:
  * - input round trip: from sending an input to seeing it used in a snapshot (p50, p95);
- * - the server's handling of the inputs: skipped (queue cut to INPUT_KEEP), skipped changes
- *   (a skipped input that differed from the one used: a lost turn or shot), missing (never
+ * - the server's handling of the inputs: skipped (trimmed from its jitter buffer), skipped
+ *   changes (a skipped input that differed from the next one: a lost turn or shot), missing (never
  *   received), steps starved (no input: the last one held), longest queue;
  * - prediction: inputs where the predicted position matched the server's, and the mean miss;
  * - view holds: rendered frames that ran past the newest snapshot (a visible stall);
@@ -196,6 +196,7 @@ typedef struct Scenario {
     bool no_missing;      /* random loss only: C_INPUT's repeats must cover every loss */
     bool clean;           /* a good path: no input skipped, almost none starved */
     bool fair;            /* bot 1's bad path must not touch the others: they stay clean */
+    bool jittery;         /* the jitter buffer must cope: few turns or shots lost, few steps short */
 } Scenario;
 
 static int cmp_float(const void *a, const void *b)
@@ -271,6 +272,8 @@ static void run(const char *levels, const Scenario *sc, double seconds)
         CHECK(memcmp(b->m.tiles, ref->m.tiles, sizeof b->m.tiles) == 0);
         if (i > 0 && sc->no_missing) CHECK(st[i].missing == 0);
         if (i > 1 && sc->fair) CHECK(st[i].skipped == 0 && st[i].starved * 100 < st[i].used);
+        if (i > 0 && sc->jittery && (!sc->fair || i == 1))
+            CHECK(st[i].skipped_changes <= 5 && st[i].starved * 20 < st[i].used + st[i].starved);
         if (i > 0 && sc->clean) CHECK(st[i].skipped == 0 && st[i].starved * 100 < st[i].used);
         double alive = i == MAX_BOTS ? secs - 25 : secs;
         const LagStats *us = lagsim_stats(b->up), *ds = lagsim_stats(b->down);
@@ -311,18 +314,20 @@ int main(int argc, char **argv)
     const Scenario SCENARIOS[] = {
         { .name = "perfect", .lagged = 3, .clean = true },
         { .name = "broadband: 10 ms +-1", .up = broadband, .down = broadband, .lagged = 3, .clean = true },
-        { .name = "wifi/dsl: 30 ms +-10, 1% loss", .up = wifi, .down = wifi, .lagged = 3, .no_missing = true },
-        { .name = "mobile: 75 ms +-25, 1% loss, 150 ms bursts of 60% loss every 5 s", .up = mobile, .down = mobile, .lagged = 3 },
+        { .name = "wifi/dsl: 30 ms +-10, 1% loss", .up = wifi, .down = wifi, .lagged = 3, .no_missing = true,
+          .jittery = true },
+        { .name = "mobile: 75 ms +-25, 1% loss, 150 ms bursts of 60% loss every 5 s", .up = mobile, .down = mobile, .lagged = 3,
+          .jittery = true },
         { .name = "intercontinental: 150 ms one way", .up = far, .down = far, .lagged = 3 },
         { .name = "wifi stalls: 500 ms every 10 s", .up = stalls, .down = stalls, .lagged = 3 },
         { .name = "blip: 2 s of total loss at 20 s", .up = blip, .down = blip, .lagged = 3 },
         { .name = "fairness: bot 1 on mobile, the others on broadband", .up = broadband, .down = broadband, .lagged = 3,
-          .up1 = mobile, .down1 = mobile, .special1 = true, .fair = true },
+          .up1 = mobile, .down1 = mobile, .special1 = true, .fair = true, .jittery = true },
         { .name = "host upload 256 kbit/s shared by 3 clients", .up = broadband, .down = capped, .lagged = 3 },
         { .name = "clocks: +0.1%, -0.1%, +1%", .up = broadband, .down = broadband, .lagged = 3,
           .drift = { 0.001, -0.001, 0.01 } },
         { .name = "rejoin on mobile: bot 1 leaves at 20 s, another joins at 25 s", .up = mobile, .down = mobile,
-          .lagged = 2, .rejoin = true },
+          .lagged = 2, .rejoin = true, .jittery = true },
     };
     for (size_t i = 0; i < sizeof SCENARIOS / sizeof SCENARIOS[0]; i++) {
         if (argc > 2 && !strstr(SCENARIOS[i].name, argv[2])) continue;

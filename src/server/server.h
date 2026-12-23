@@ -41,8 +41,8 @@ typedef struct Server Server;
 /* What happened to a client's inputs, for tests and diagnostics. */
 typedef struct ServerClientStats {
     uint32_t used;            /* steps that took a new input */
-    uint32_t skipped;         /* inputs received but never used: the queue was cut to INPUT_KEEP */
-    uint32_t skipped_changes; /* skipped inputs that differed from the input used instead */
+    uint32_t skipped;         /* inputs received but never used: the jitter buffer was trimmed */
+    uint32_t skipped_changes; /* skipped inputs that differed from the next one: a turn or shot lost */
     uint32_t missing;         /* inputs never received (more lost in a row than C_INPUT repeats) */
     uint32_t starved;         /* steps with no new input: the last one was held */
     uint32_t max_queue;       /* most inputs queued at once */

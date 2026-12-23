@@ -110,7 +110,7 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
 
 ### 11. Network conditions (in progress)
 - **Simulator:** `src/net/lagsim.c` wraps any transport and shapes what it sends: one-way delay, jitter (exponential, on a first-in-first-out path, so delayed packets bunch up; a share may overtake), random loss per fragment, timed loss bursts, bandwidth with a drop-tail queue, periodic stalls and blackouts. It keeps ENet's guarantees as `enet_host.c` uses them: reliable packets are resent after RTT + 4 × variation (doubling) and arrive in order; unreliable ones may be lost, and an older one is dropped once a newer one has arrived. It runs on any clock, so tests are repeatable. Not modelled: ENet's own throttling and its disconnect timeout.
-- **Counters:** the server counts per client the inputs used, skipped (queue cut to `INPUT_KEEP`, and how many of those differed from the input used), never received, and steps starved (the last input held), plus the longest queue (`server_client_stats`). The client counts rendered frames that ran past the newest snapshot (`view_holds`).
+- **Counters:** the server counts per client the inputs used, skipped (trimmed from the jitter buffer, and how many of those differed from the next input), never received, and steps starved (the last input held), plus the longest queue (`server_client_stats`). The client counts rendered frames that ran past the newest snapshot (`view_holds`).
 - **`tests/test_lag.c`** (ctest `lag`, under a second): 60 s deathmatches with three bots behind a simulated path and a reference bot on a perfect link, then every link made perfect: every client's level must then equal the reference's, on the same frame. Also checked: on a good path no input is skipped and under 1% of steps starve, one bad client leaves the others' numbers clean, and with random loss only no input goes missing. Everything else is printed as a table (`build/test_lag assets/levels [scenario]`).
 - **Findings** (per lagged client, 60 s):
 
@@ -125,7 +125,24 @@ Done. The original runs under wine on a private Xvfb display (`:77`, 800×600×1
   | host upload 256 kbit/s for 3 | 348 ms | 0 / 0.1% | 0 | 99.8% | 18% |
 
   - Nothing desynchronised in any scenario, joins and rejoins under lag included, and every client recovered from the blackout. A client on a bad path does not affect the others. Clock drift of ±0.1% and +1% is absorbed (a fast clock adds a step or two of input delay).
-  - **Jitter is the weak spot.** `INPUT_KEEP` = 2 is a jitter buffer of two steps (33 ms). Inputs that arrive bunched are cut down to two (skipped), and the gaps after them starve the server (the last input held). On the mobile path that is about one step in five, so turns and shots are lost and the client's prediction is corrected often.
+  - **Jitter was the weak spot** (the table above is from before the fix). `INPUT_KEEP` = 2 was a jitter buffer of two steps (33 ms). Inputs that arrived bunched were cut down to two (skipped), and the gaps after them starved the server (the last input held). On the mobile path that was about one step in five, so turns and shots were lost and the client's prediction was corrected often.
+- **Jitter buffer, fixed:** each client's input queue now adapts (`server.c`, before `Client`).
+  - Its target, the inputs left queued after a step, goes up by one after a 1 s window in which the server ran out of the client's inputs twice or more (a stall counts once), up to 8 (133 ms), and down by one after 5 calm windows.
+  - Only a standing queue is trimmed: the least left over in a window, beyond the target plus one. It goes one input per step, an input identical to the next one first, so bunched arrivals are kept and a turn or shot is lost only when no repeat can go instead.
+  - More than 8 beyond the target (after a stall) are stale and cut at once. The queue holds 32.
+  - Running out stays cheap: the last input is held, usually rightly, and the late one is used a step later.
+  - Tuned on the scenarios: raising the target on every empty step pushed it to the top after any stall; trimming to the exact target made steady paths run out after every trim; a stale cut of 5 lost more turns on mobile, 10 kept more lag after stalls.
+  - New checks: on the jittery paths each client loses at most 5 turns or shots a minute and runs out on under 5% of steps (the old server fails them 7 times).
+
+  | path (averages per client) | round trip p50/p95 | turns or shots lost / min | steps short | prediction exact |
+  |---|---|---|---|---|
+  | Wi-Fi/DSL | 109/129 → 136/156 ms | 6 → 1 | 2.5% → 0.4% | 91% → 98% |
+  | mobile | 223/270 → 309/354 ms | 64 → 1 | 20% → 1.4% | 76% → 91% |
+  | one mobile client among broadband | 100/118 → 127/143 ms | 21 → 0 | 6.4% → 0.5% | 90% → 97% |
+  | 500 ms stall every 10 s | 88/100 → 94/192 ms | 17 → 5 | 4% → 4% | 99% → 98% |
+  | broadband, steady 150 ms, blackout, bandwidth cap, clocks | unchanged | 0 | unchanged | unchanged |
+
+  The price is input delay on jittery paths (about 90 ms more on mobile). Your own player is predicted, so you do not feel it; the others see your moves that much later.
   - **Other players stutter** when snapshots are late: the interpolation delay is one step plus twice the mean lateness, capped at 100 ms, which is too little for a jittery path (16–21% of frames held on mobile).
   - **Bandwidth:** each client takes about 150 kbit/s down (a ~310-byte snapshot every step) and 26 kbit/s up. A home host with 3 remote players needs about 450 kbit/s of upload; at 256 kbit/s, 46% of the snapshots are dropped and the round trip rises to 350 ms.
 
