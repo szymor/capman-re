@@ -3,6 +3,7 @@
 #include "client/input.h"
 #include "client/paths.h"
 #include "client/ui.h"
+#include "client/video.h"
 
 #include <SDL3/SDL.h>
 #include <string.h>
@@ -218,7 +219,9 @@ void credits_frame(float dt)
     if (!C.active) return;
     C.t += dt;
     framebox_begin(&C.box);
-    framebox_clear(&C.box, 25, 25, 675, 275);
+    /* Credits_Frame: DD_FillRect black, and the surface is blitted without a colour key (BltFast
+     * flags 0x10, DDBLTFAST_WAIT), so the inside is opaque black, unlike the menu boxes. */
+    video_fill_rect_raw(25, 25, 650, 250, (Color){ 0, 0, 0, 255 });
     video_set_clip(25, 25, 650, 250);
     switch (C.stage) {
     case 0:
