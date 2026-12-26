@@ -1,12 +1,20 @@
 # Builds and tests the port on Linux (plain and with ASan/UBSan) and Windows, runs the built
-# capman-server for real (tools/test-server.sh), and keeps the Windows package as a build artifact. The original game (capman/) is not in the repository,
-# so test_level checks the converted levels only.
+# capman-server for real (tools/test-server.sh), and packages the Linux and Windows builds as
+# build artifacts, each with both the game client and the headless server. The original game
+# (capman/) is not in the repository, so test_level checks the converted levels only.
+#
+# Successful builds of master also publish an automatic GitHub release with both platform
+# packages attached, and prune old automatic releases (everything tagged auto-build-*, keeping
+# only the latest) so stale build releases do not pile up. Pull request builds never release.
 name: build
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   linux:
@@ -33,6 +41,20 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: tools/test-server.sh build/capman-server
+      - name: Package Linux build
+        if: matrix.sanitize == 'OFF'
+        run: |
+          cmake --install build --prefix dist/capman-linux-x86_64 --strip
+          tar -C dist -czf dist/capman-linux-x86_64.tar.gz capman-linux-x86_64
+      - name: Run the packaged server
+        if: matrix.sanitize == 'OFF'
+        run: tools/test-server.sh dist/capman-linux-x86_64/bin/capman-server
+      - uses: actions/upload-artifact@v4
+        if: matrix.sanitize == 'OFF'
+        with:
+          name: capman-linux-x86_64
+          path: dist/capman-linux-x86_64.tar.gz
+          retention-days: 7
 
   windows:
     runs-on: windows-latest
@@ -63,4 +85,64 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: capman-win64
-          path: dist/capman-win64/
+          path: dist/capman-win64.zip
+          retention-days: 7
+
+  release:
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: capman-linux-x86_64
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: capman-win64
+          path: dist
+      - name: Publish automatic release
+        env:
+          TAG: auto-build-${{ github.run_number }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -eu
+          # Re-running a workflow must replace its release, not fail because the tag exists.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          fi
+          notes=$(printf 'Automatic build of commit %s on `%s`.\n\nAll Linux (plain and ASan/UBSan) and Windows builds and tests passed.\n' \
+            "$GITHUB_SHA" "$GITHUB_REF_NAME")
+          gh release create "$TAG" \
+            dist/capman-linux-x86_64.tar.gz \
+            dist/capman-win64.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Automatic build #${RUN_NUMBER} (${GITHUB_SHA:0:7})" \
+            --notes "$notes" \
+            --latest
+
+      - name: Prune old automatic releases
+        env:
+          KEEP: 1
+        run: |
+          set -eu
+          # Only touch releases whose tags were created by this workflow; manual releases
+          # are never removed. Keep only the latest automatic release and its tag.
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
+            jq -r -s --argjson keep "$KEEP" '
+              add
+              | map(select(.tag_name | startswith("auto-build-")))
+              | sort_by(.created_at, .id) | reverse
+              | .[$keep:] | .[].tag_name
+            ' |
+            while IFS= read -r old; do
+              [ -n "$old" ] || continue
+              echo "Deleting stale automatic release $old"
+              gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            done
