@@ -73,7 +73,7 @@ struct Server {
     Game game;
     bool playing;   /* a game is in progress (at least one client) */
     bool paused;
-    bool won;       /* co-op: the last level is complete */
+    bool won;       /* co-op: the last level is complete (cfg.win_screen) */
     int level_no;
     uint32_t games; /* games started, varies the seed */
     BanList bans;   /* cfg.ban_file */
@@ -357,9 +357,9 @@ static void confirm(Server *s)
     switch (g->phase) {
     case PHASE_READY: game_begin(g); break;
     case PHASE_LEVEL_COMPLETE:
-        if (s->won) new_game(s);
-        else if (g->opt.mode == MODE_COOP && s->level_no >= s->cfg.last_level) s->won = true; /* ChangeLevel 0x40a2e0 */
-        else start_next_level(s, false);
+        if (g->opt.mode != MODE_COOP || s->level_no < s->cfg.last_level) start_next_level(s, false);
+        else if (s->cfg.win_screen && !s->won) s->won = true; /* ChangeLevel 0x40a2e0 */
+        else new_game(s);
         break;
     case PHASE_GAME_OVER: new_game(s); break;
     default: break;

@@ -511,6 +511,58 @@ static void test_level_before_snapshot(const char *levels)
     server_destroy(s);
 }
 
+/* The last co-op level: the host's confirm starts a new game, and only with win_screen (local
+ * games) is the game won first. Played on a level with one capsule, just above the player. */
+static void test_last_level(void)
+{
+    enum { NO = 199 }; /* ./level199.txt: made here, not one of the game's */
+    const char *path = "./level199.txt";
+    FILE *f = fopen(path, "w");
+    CHECK(f != NULL);
+    if (!f) return;
+    fprintf(f, "name = One\nsize = 21 24\nbugs_yellow = 0\nbugs_red = 0\nbugs_blue = 0\n"
+               "player_starts = 10,14  10,14  10,14  10,14\nbug_nest = 2,2\nbonus_spawns = 2,2  2,2  2,2  2,2\nmap:\n");
+    for (int y = 0; y < 24; y++) fprintf(f, "|%10s%c%10s|\n", "", y == 12 ? '.' : ' ', "");
+    fclose(f);
+    for (int win = 0; win <= 1; win++) {
+        ServerConfig cfg = { 0 };
+        cfg.opt = (GameOptions){ MODE_COOP, false, true, 4 };
+        snprintf(cfg.levels_dir, sizeof cfg.levels_dir, ".");
+        cfg.first_level = cfg.last_level = NO;
+        cfg.win_screen = win;
+        Server *s = server_create(&cfg);
+        static Bot b;
+        uint64_t now = 1000000000ull;
+        bot_join(&b, s, 1);
+        CHECK(idle_host(s, &b, &now, 10) == PHASE_READY);
+        netclient_confirm(&b.nc);
+        for (int i = 0; i < 5 * SIM_HZ && netclient_phase(&b.nc) != PHASE_LEVEL_COMPLETE; i++) {
+            const uint8_t up[NET_MAX_LOCAL] = { IN_UP };
+            server_update(s, now);
+            netclient_poll(&b.nc, &HANDLERS, &b.m, now);
+            netclient_input(&b.nc, up, now);
+            now += 1000000000ull / SIM_HZ;
+        }
+        CHECK(netclient_phase(&b.nc) == PHASE_LEVEL_COMPLETE);
+        uint16_t level = b.nc.level_id;
+        netclient_confirm(&b.nc);
+        idle_host(s, &b, &now, 5);
+        const View *v = netclient_latest(&b.nc);
+        if (win) {
+            CHECK(v && v->flags & VIEW_WON && b.nc.level_id == level);
+            netclient_confirm(&b.nc);
+            idle_host(s, &b, &now, 5);
+            v = netclient_latest(&b.nc);
+        }
+        CHECK(b.nc.level_id != level && netclient_phase(&b.nc) == PHASE_READY);
+        CHECK(v && !(v->flags & VIEW_WON) && v->players[0].present && v->players[0].score == 0);
+        netclient_close(&b.nc);
+        server_update(s, now);
+        server_destroy(s);
+    }
+    remove(path);
+}
+
 /* kick_idle_s (capman-server --kick-idle): an idle client is removed after that long in play
  * and told why; an active one stays (and takes over as host). Panels do not count. */
 static void test_kick_idle(const char *levels)
@@ -812,6 +864,7 @@ int main(int argc, char **argv)
     test_lobby(argv[1]);
     test_auto_continue(argv[1]);
     test_level_before_snapshot(argv[1]);
+    test_last_level();
     test_kick_idle(argv[1]);
     test_banlist_parse();
     test_password(argv[1]);

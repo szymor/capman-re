@@ -4,8 +4,8 @@
  *
  * Game flow, as in the original (Game_Frame, Level_Complete, StartGameObjects):
  * - Co-op: levels first_level..last_level in order; "get ready" before each level, ended by
- *   any player moving or confirming; after the last level the game is won; a confirm after
- *   game over or the win starts a new game.
+ *   any player moving or confirming; a confirm after game over or the last level starts a new
+ *   game (cfg.win_screen: after the last level the game is won instead, VIEW_WON).
  * - Deathmatch and eatmatch: random levels RandRange(1, last_level), no "get ready"; an
  *   eatmatch level ends when every capsule is eaten and a confirm moves on.
  * - A custom level is played again and again, in every mode (level number 0).
@@ -34,6 +34,9 @@ typedef struct ServerConfig {
     bool discoverable;              /* answer LAN discovery queries */
     bool log;                       /* report joins, leaves and levels on stdout */
     bool lobby;                     /* wait for the host's C_START instead of starting at once */
+    bool win_screen;                /* the client leaves for the game-completed screen after the last
+                                       co-op level (local games): report VIEW_WON and wait. Off, as in
+                                       network games: the host's confirm starts a new game */
     int auto_continue_s;            /* move the game on after this many seconds when the host does
                                        not (GET READY, level complete, game over); 0: wait, as the
                                        original. capman-server --auto-continue; the game leaves it 0 */

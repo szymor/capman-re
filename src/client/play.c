@@ -87,6 +87,7 @@ static bool start_server(const PlayOptions *opt, NetHost **client_end)
         cfg.lobby = true;
     } else {
         cfg.opt = (GameOptions){ MODE_COOP, true, st->blood, 4 };
+        cfg.win_screen = true;
     }
     char err[256];
     NetHost *listen = NULL;
