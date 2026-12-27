@@ -1,6 +1,7 @@
 #include "client/panel.h"
 #include "client/audio.h"
 #include "client/input.h"
+#include "sim/level.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -9,6 +10,24 @@
 static void text_centered(Panel *p, int y, const char *t)
 {
     font_draw(&g_font, p->box.w / 2 - (int)strlen(t) * 5, y, t, true);
+}
+
+/* What the player can do, where that depends on who is the host. Into the box, between
+ * framebox_begin and framebox_end. */
+static void draw_prompt(Panel *p)
+{
+    int cx = p->box.w / 2, h = p->box.h;
+    if (p->type != PANEL_LEVEL_COMPLETE && p->type != PANEL_GAME_OVER) return; /* the others say the same to all */
+    framebox_clear(&p->box, TILE_SIZE, h - 55, p->box.w - TILE_SIZE, h - TILE_SIZE);
+    if (p->type == PANEL_GAME_OVER) {
+        if (p->waiting) font_draw(&g_font, cx - 110, 125, "PRESS ESC TO QUIT GAME", true);
+        else font_draw(&g_font, cx - 115, 125, "PRESS ENTER TO CONTINUE", true);
+    } else if (p->waiting) {
+        font_draw(&g_font, cx - 115, h - 55, "WAITING FOR NEW LEVEL..", true);
+        font_draw(&g_font, cx - 110, h - 40, "PRESS ESC TO QUIT GAME", true);
+    } else {
+        font_draw(&g_font, cx - 115, h - 40, "PRESS ENTER TO CONTINUE", true);
+    }
 }
 
 void panel_open(Panel *p, PanelType type, const PanelInfo *in)
@@ -68,18 +87,10 @@ void panel_open(Panel *p, PanelType type, const PanelInfo *in)
             ui_text_centered(cx, 30, level_name);
             font_draw(&g_font, cx - 50, 45, "COMPLETED!", true);
         }
-        if (p->waiting) {
-            font_draw(&g_font, cx - 115, h - 55, "WAITING FOR NEW LEVEL..", true);
-            font_draw(&g_font, cx - 110, h - 40, "PRESS ESC TO QUIT GAME", true);
-        } else {
-            font_draw(&g_font, cx - 115, h - 40, "PRESS ENTER TO CONTINUE", true);
-        }
         break;
     case PANEL_GAME_OVER:
         audio_music_stop();
         font_draw(&g_font, cx - 55, 65, "GAME OVER !", true);
-        if (p->waiting) font_draw(&g_font, cx - 110, 125, "PRESS ESC TO QUIT GAME", true);
-        else font_draw(&g_font, cx - 115, 125, "PRESS ENTER TO CONTINUE", true);
         p->quit_on_enter = !in->network;
         break;
     case PANEL_QUIT:
@@ -87,6 +98,16 @@ void panel_open(Panel *p, PanelType type, const PanelInfo *in)
         font_draw(&g_font, cx - 15, 50, "Y/N", true);
         break;
     }
+    draw_prompt(p);
+    framebox_end();
+}
+
+void panel_become_host(Panel *p)
+{
+    if (!p->open || !p->waiting) return;
+    p->waiting = false;
+    framebox_begin(&p->box);
+    draw_prompt(p);
     framebox_end();
 }
 

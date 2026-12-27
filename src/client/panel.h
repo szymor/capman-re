@@ -46,6 +46,9 @@ typedef struct PanelInfo {
 } PanelInfo;
 
 void panel_open(Panel *p, PanelType type, const PanelInfo *info);
+/* The host has left and this player is the host now: an open panel no longer waits for another
+ * one, but takes Enter. Does nothing to one that does not wait. */
+void panel_become_host(Panel *p);
 void panel_free(Panel *p);
 /* Start sliding away; quit selects the result. */
 void panel_close(Panel *p, bool quit);

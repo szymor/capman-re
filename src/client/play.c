@@ -326,6 +326,7 @@ PlayResult play_frame(float dt, int *top_ten)
         /* the host moved the game on: the waiting players' panels go */
         if ((t == PANEL_LEVEL_COMPLETE || t == PANEL_GAME_OVER) && P.panel_seq != P.level_seq) panel_close(&P.panel, false);
     }
+    if (netclient_is_host(&P.net)) panel_become_host(&P.panel);
     if (P.opt.autoplay && P.panel.open && !P.panel.closing && P.panel.type != PANEL_PAUSE && P.panel.type != PANEL_QUIT)
         panel_close(&P.panel, false);
 
