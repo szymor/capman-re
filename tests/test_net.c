@@ -480,6 +480,37 @@ static void test_auto_continue(const char *levels)
     server_destroy(s);
 }
 
+/* A new level that arrives before its first snapshot, as over a network (they travel on
+ * different channels): the finished level's phase must not pass for the new one's, or the client
+ * shows "level complete" too early and not when it is due (issue 1). */
+static void test_level_before_snapshot(const char *levels)
+{
+    ServerConfig cfg = { 0 };
+    cfg.opt = (GameOptions){ MODE_DEATHMATCH, false, true, 2 };
+    snprintf(cfg.levels_dir, sizeof cfg.levels_dir, "%s", levels);
+    cfg.first_level = 1;
+    cfg.last_level = 32;
+    Server *s = server_create(&cfg);
+    static Bot b;
+    uint64_t now = 1000000000ull;
+    bot_join(&b, s, 1);
+    CHECK(netclient_phase(&b.nc) == -1); /* nothing yet */
+    CHECK(idle_host(s, &b, &now, 10) == PHASE_PLAYING && netclient_phase(&b.nc) == PHASE_PLAYING);
+    CHECK(idle_host(s, &b, &now, 125 * SIM_HZ) == PHASE_LEVEL_COMPLETE); /* the 2 minutes are over */
+    CHECK(netclient_phase(&b.nc) == PHASE_LEVEL_COMPLETE);
+    uint16_t level = b.nc.level_id;
+    server_next_level(s); /* sends the level; the snapshot follows with the next update */
+    netclient_poll(&b.nc, &HANDLERS, &b.m, now);
+    const View *v = netclient_latest(&b.nc);
+    CHECK(b.nc.level_id != level && v && v->level_id == level && v->phase == PHASE_LEVEL_COMPLETE);
+    CHECK(netclient_phase(&b.nc) == -1);
+    idle_host(s, &b, &now, 1);
+    CHECK(netclient_phase(&b.nc) == PHASE_PLAYING);
+    netclient_close(&b.nc);
+    server_update(s, now);
+    server_destroy(s);
+}
+
 /* kick_idle_s (capman-server --kick-idle): an idle client is removed after that long in play
  * and told why; an active one stays (and takes over as host). Panels do not count. */
 static void test_kick_idle(const char *levels)
@@ -780,6 +811,7 @@ int main(int argc, char **argv)
     for (int mode = MODE_COOP; mode <= MODE_EATMATCH; mode++) test_game(argv[1], (GameMode)mode);
     test_lobby(argv[1]);
     test_auto_continue(argv[1]);
+    test_level_before_snapshot(argv[1]);
     test_kick_idle(argv[1]);
     test_banlist_parse();
     test_password(argv[1]);

@@ -293,18 +293,20 @@ PlayResult play_frame(float dt, int *top_ten)
         *top_ten = P.top_ten;
         return PLAY_COMPLETED;
     }
+    /* not latest->phase: that may still be the last level's, and would use up this one's panel */
+    int phase = netclient_phase(&P.net);
     if (!P.panel.open) {
-        if (latest->phase == PHASE_READY && P.ready_seq != P.level_seq) {
+        if (phase == PHASE_READY && P.ready_seq != P.level_seq) {
             open_panel(PANEL_GET_READY, latest);
             P.ready_seq = P.level_seq;
-        } else if (latest->phase == PHASE_PLAYING && P.ready_seq != P.level_seq) {
+        } else if (phase == PHASE_PLAYING && P.ready_seq != P.level_seq) {
             /* joined a level already under way: no GET READY, but its song all the same */
             audio_music_play(MUSIC_GAME);
             P.ready_seq = P.level_seq;
-        } else if (latest->phase == PHASE_LEVEL_COMPLETE && P.complete_seq != P.level_seq) {
+        } else if (phase == PHASE_LEVEL_COMPLETE && P.complete_seq != P.level_seq) {
             open_panel(PANEL_LEVEL_COMPLETE, latest);
             P.complete_seq = P.level_seq;
-        } else if (latest->phase == PHASE_GAME_OVER && P.game_over_seq != P.level_seq) {
+        } else if (phase == PHASE_GAME_OVER && P.game_over_seq != P.level_seq) {
             update_best_scores(level); /* GameOver 0x40afc0 */
             open_panel(PANEL_GAME_OVER, latest);
             P.game_over_seq = P.level_seq;
@@ -312,14 +314,14 @@ PlayResult play_frame(float dt, int *top_ten)
             /* the game state's Esc: pause, or in network games the quit question */
             if (P.network) {
                 open_panel(PANEL_QUIT, latest);
-            } else if (latest->phase == PHASE_PLAYING) {
+            } else if (phase == PHASE_PLAYING) {
                 open_panel(PANEL_PAUSE, latest);
                 netclient_pause(&P.net, true);
             }
         }
     } else if (!P.panel.closing) {
         PanelType t = P.panel.type;
-        if (t == PANEL_GET_READY && latest->phase == PHASE_PLAYING) panel_close(&P.panel, false); /* the host started it */
+        if (t == PANEL_GET_READY && phase == PHASE_PLAYING) panel_close(&P.panel, false); /* the host started it */
         /* the host moved the game on: the waiting players' panels go */
         if ((t == PANEL_LEVEL_COMPLETE || t == PANEL_GAME_OVER) && P.panel_seq != P.level_seq) panel_close(&P.panel, false);
     }

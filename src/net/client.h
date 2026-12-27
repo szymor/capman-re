@@ -80,6 +80,10 @@ bool netclient_is_host(const NetClient *c);
 void netclient_pause(NetClient *c, bool on);
 /* The latest snapshot, or NULL before the first one. */
 const View *netclient_latest(const NetClient *c);
+/* The GamePhase of the level we have, or -1 while no snapshot of it has come: S_LEVEL and the
+ * snapshots travel on different channels, so right after a new level the latest snapshot is
+ * still of the one before, with that one's phase. */
+int netclient_phase(const NetClient *c);
 /* The view to draw at now_ns: a little behind the server, so that a snapshot is nearly always
  * there to interpolate towards (see netclient_view in client.c), positions interpolated, the
  * local players predicted. NULL before the first snapshot. */

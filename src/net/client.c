@@ -238,6 +238,12 @@ void netclient_pause(NetClient *c, bool on) { send_msg(c, true, msg_pause(g_buf,
 
 const View *netclient_latest(const NetClient *c) { return c->latest >= 0 ? &c->history[c->latest] : NULL; }
 
+int netclient_phase(const NetClient *c)
+{
+    const View *l = netclient_latest(c);
+    return c->have_level && l && l->level_id == c->level_id ? l->phase : -1;
+}
+
 bool netclient_predict(const NetClient *c, int k, PlayerMotion *m)
 {
     if (c->latest < 0 || k < 0 || k >= c->n) return false;
