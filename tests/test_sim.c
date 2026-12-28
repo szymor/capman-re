@@ -103,6 +103,32 @@ static RunResult run(const LevelData *lv, GameMode mode, uint32_t seed, int step
     return r;
 }
 
+/* Co-op: when the last player in play leaves and the others are out, the game is over, whether
+ * they leave during play or behind a panel. The other modes have no game over. */
+static void test_last_player_leaves(const LevelData *lv)
+{
+    for (int mode = MODE_COOP; mode <= MODE_EATMATCH; mode++)
+        for (int early = 0; early <= 1; early++) {
+            Game *g = malloc(sizeof *g);
+            GameOptions opt = { (GameMode)mode, false, true, 4 };
+            const uint8_t in[SIM_MAX_PLAYERS] = { 0 };
+            game_init(g, &opt, 1);
+            for (int i = 0; i < 3; i++) game_add_player(g, i);
+            g->players[0].present = false; /* out of lives in the level before */
+            game_start_level(g, lv);
+            if (!early) game_begin(g);
+            game_remove_player(g, 1);
+            game_step(g, in);
+            CHECK(g->phase != PHASE_GAME_OVER, "mode %d: game over with a player left", mode);
+            game_remove_player(g, 2);
+            game_begin(g);
+            game_step(g, in);
+            CHECK(g->phase == (mode == MODE_COOP ? PHASE_GAME_OVER : PHASE_PLAYING),
+                  "mode %d, early %d: phase %d with nobody left", mode, early, g->phase);
+            free(g);
+        }
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : "assets/levels";
@@ -121,6 +147,7 @@ int main(int argc, char **argv)
             failures++;
             continue;
         }
+        if (n == 1) test_last_player_leaves(&lv);
         for (int mode = MODE_COOP; mode <= MODE_EATMATCH; mode++) {
             RunResult a = run(&lv, (GameMode)mode, 1234u + (uint32_t)n, 60 * 120, name);
             RunResult b = run(&lv, (GameMode)mode, 1234u + (uint32_t)n, 60 * 120, name);

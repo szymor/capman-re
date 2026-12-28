@@ -845,13 +845,18 @@ static void player_check_hits(Game *g, Player *p, int idx)
     }
 }
 
+static bool nobody_in_play(const Game *g)
+{
+    for (int i = 0; i < SIM_MAX_PLAYERS; i++)
+        if (g->players[i].present) return false;
+    return true;
+}
+
 static void player_out(Game *g, int idx)
 {
     emit(g, EV_PLAYER_OUT, idx, 0, 0);
     g->players[idx].present = false;
-    for (int i = 0; i < SIM_MAX_PLAYERS; i++)
-        if (g->players[i].present) return;
-    g->phase = PHASE_GAME_OVER;
+    if (nobody_in_play(g)) g->phase = PHASE_GAME_OVER;
 }
 
 /* Player_Update 0x414380 */
@@ -1445,6 +1450,10 @@ static void timer_tick(Game *g)
 void game_step(Game *g, const uint8_t input[SIM_MAX_PLAYERS])
 {
     if (g->phase != PHASE_PLAYING) return;
+    if (is_coop(g) && nobody_in_play(g)) { /* the last one in play left (game_remove_player), the others are out */
+        g->phase = PHASE_GAME_OVER;
+        return;
+    }
     g->tick++;
     g->now_ms = (uint32_t)((uint64_t)g->tick * 1000 / SIM_HZ);
 

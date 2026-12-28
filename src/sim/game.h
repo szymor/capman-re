@@ -201,6 +201,7 @@ typedef struct Game {
 void game_init(Game *g, const GameOptions *opt, uint32_t seed);
 /* Add player idx (0..3) to the game. Takes effect at the next level start. */
 void game_add_player(Game *g, int idx);
+/* In co-op, the next step of play with no player left is game over. */
 void game_remove_player(Game *g, int idx);
 /* Start a level (StartGameObjects / ChangeLevel): picks the wall colour, resets the level,
  * respawns the players, creates the bugs. Phase becomes READY (co-op) or PLAYING. */
