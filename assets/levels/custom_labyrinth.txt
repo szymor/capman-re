@@ -1,4 +1,5 @@
 # Capman level, converted from labyrinth.lev
+# Changed: the wall at 7,11 is open, as it sealed off five capsules (the level could not be finished)
 name = Labyrinth once again
 size = 21 24
 bugs_yellow = 5
@@ -19,8 +20,8 @@ map:
 |│......╷...╶┘..╶┤...│|
 |│..╶╴.╶┘.┌╴..╷..╵.╶─┤|
 |│....╷..╶┘..┌┴╴.....│|
-|│...┌┘.╷....│..╶╴...│|
-|│.╶─┘..└╴..┌┘....╷..│|
+|│...┌┘......│..╶╴...│|
+|│.╶─┘..╶╴..┌┘....╷..│|
 |│....╶┐...┌┘..╶──┴┐.│|
 |├──┐..└─┐.│..╷....└─┤|
 |│..└╴...│.│.╶┤.╷....│|
